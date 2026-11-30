@@ -1,0 +1,2680 @@
+task.spawn(function()
+	local cloneref = cloneref or function(obj) return obj end
+	local Players = cloneref(game:GetService("Players"))
+	local Lighting = cloneref(game:GetService("Lighting"))
+	local RunService = cloneref(game:GetService("RunService"))
+	local UserInputService = cloneref(game:GetService("UserInputService"))
+	local GuiService = cloneref(game:GetService("GuiService"))
+	local HttpService = cloneref(game:GetService("HttpService"))
+
+	local localPlayer = Players.LocalPlayer
+	while not localPlayer do
+		task.wait(0.1)
+		localPlayer = Players.LocalPlayer
+	end
+
+	-- Preset Tint Warna Kaca
+	local glassTints = {
+		ASLI   = Color3.fromRGB(255, 255, 255),
+		GELAP  = Color3.fromRGB(165, 172, 182),
+		BIRU   = Color3.fromRGB(175, 215, 255),
+		HANGAT = Color3.fromRGB(255, 222, 185)
+	}
+
+	-- Preset Color Grading
+	local colorPresets = {
+		WARM = {
+			Exposure = 0.00,
+			Contrast = 0.16,
+			Highlight = 0.05,
+			Shadow = 0.00,
+			Saturation = 0.22,
+			Temperature = 0.30,
+			Sharpen = 0.15,
+			Outdoor = Color3.fromRGB(100, 92, 105),
+			Ambient = Color3.fromRGB(48, 42, 50)
+		},
+		COOL = {
+			Exposure = 0.00,
+			Contrast = 0.18,
+			Highlight = 0.00,
+			Shadow = -0.05,
+			Saturation = 0.20,
+			Temperature = -0.35,
+			Sharpen = 0.20,
+			Outdoor = Color3.fromRGB(75, 92, 120),
+			Ambient = Color3.fromRGB(32, 40, 58)
+		},
+		VIBRANT = {
+			Exposure = 0.05,
+			Contrast = 0.22,
+			Highlight = 0.12,
+			Shadow = 0.08,
+			Saturation = 0.42,
+			Temperature = 0.08,
+			Sharpen = 0.25,
+			Outdoor = Color3.fromRGB(105, 110, 125),
+			Ambient = Color3.fromRGB(50, 52, 62)
+		},
+		NATURAL = {
+			Exposure = 0.00,
+			Contrast = 0.08,
+			Highlight = 0.00,
+			Shadow = 0.00,
+			Saturation = 0.05,
+			Temperature = 0.00,
+			Sharpen = 0.10,
+			Outdoor = Color3.fromRGB(95, 100, 110),
+			Ambient = Color3.fromRGB(45, 48, 55)
+		}
+	}
+
+	-- Konfigurasi Default
+	local defaultConfig = {
+		Enabled = false,
+		SSR = true,
+		HDR = true,
+		Bloom = false,
+		GroundGloss = true,
+		SSRMode = "GLOSS",
+		GlossReflect = 0.65,
+		GlassBrightness = 0.65,
+		GlassTint = "ASLI",
+		LockLighting = true,
+		ColorPreset = "WARM",
+		SkyPreset = "SUNSET",
+		ClockTime = 16.5,
+
+		Exposure = 0.00,
+		Contrast = 0.16,
+		Highlight = 0.05,
+		Shadow = 0.00,
+		Saturation = 0.22,
+		Temperature = 0.30,
+		Sharpen = 0.15,
+
+		AvatarMyGloss = true,
+		AvatarOtherGloss = true,
+		AvatarGloss = 0.35,
+
+		TargetFlatGround = true,
+		TargetSlopes = true,
+		TargetSmallTiles = true,
+		TargetBuildings = false,
+		TargetProps = false,
+
+		SnowEnabled = false,
+		SnowFreq = 0.50,
+		RainEnabled = false,
+		RainFreq = 0.60,
+		AutumnEnabled = false,
+		AutumnFreq = 0.45,
+		FireworkEnabled = false,
+		FireworkFreq = 0.50
+	}
+
+	local state = {}
+	for k, v in pairs(defaultConfig) do
+		state[k] = v
+	end
+	state.ActiveTab = "SHADER"
+	state.PickerMode = false
+	state.FreeCam = false
+	state.CamSpeed = 50
+	state.UiVisible = true
+	state.Minimized = false
+	state.Closed = false
+
+	-- ================= SISTEM SAVE / LOAD PRESET =================
+	local PRESET_FILE = "SolaraShaderPresets_v1.json"
+	local presetStore = {
+		ActiveSlot = 1,
+		AutoLoad = true,
+		Slots = {}
+	}
+
+	local function getEnvCache()
+		if type(getgenv) == "function" then
+			local ok, env = pcall(getgenv)
+			if ok and type(env) == "table" then return env end
+		end
+		return nil
+	end
+
+	local function loadPresetStoreFromDisk()
+		local raw = nil
+		if type(isfile) == "function" and type(readfile) == "function" then
+			local okExists, exists = pcall(isfile, PRESET_FILE)
+			if okExists and exists then
+				local okRead, content = pcall(readfile, PRESET_FILE)
+				if okRead and type(content) == "string" and content ~= "" then
+					raw = content
+				end
+			end
+		end
+
+		if not raw then
+			local env = getEnvCache()
+			if env and type(env.SolaraShaderPresetJSON) == "string" then
+				raw = env.SolaraShaderPresetJSON
+			end
+		end
+
+		if raw then
+			local okDec, decoded = pcall(function()
+				return HttpService:JSONDecode(raw)
+			end)
+			if okDec and type(decoded) == "table" then
+				if type(decoded.ActiveSlot) == "number" then
+					presetStore.ActiveSlot = math.clamp(math.floor(decoded.ActiveSlot), 1, 3)
+				end
+				if type(decoded.AutoLoad) == "boolean" then
+					presetStore.AutoLoad = decoded.AutoLoad
+				end
+				if type(decoded.Slots) == "table" then
+					presetStore.Slots = decoded.Slots
+				end
+			end
+		end
+	end
+
+	local function writePresetStoreToDisk()
+		local okEnc, encoded = pcall(function()
+			return HttpService:JSONEncode(presetStore)
+		end)
+		if not okEnc or type(encoded) ~= "string" then return false end
+
+		local env = getEnvCache()
+		if env then env.SolaraShaderPresetJSON = encoded end
+
+		if type(writefile) == "function" then
+			local okWrite = pcall(writefile, PRESET_FILE, encoded)
+			if okWrite then return true end
+		end
+		return env ~= nil
+	end
+
+	local function saveCurrentToSlot(slotIdx)
+		local data = {}
+		for k, defVal in pairs(defaultConfig) do
+			data[k] = (state[k] ~= nil) and state[k] or defVal
+		end
+		presetStore.ActiveSlot = slotIdx
+		presetStore.Slots[tostring(slotIdx)] = data
+		return writePresetStoreToDisk()
+	end
+
+	local function applySlotDataToState(slotIdx)
+		local data = presetStore.Slots[tostring(slotIdx)]
+		if type(data) ~= "table" then return false end
+		for k, defVal in pairs(defaultConfig) do
+			if data[k] ~= nil and type(data[k]) == type(defVal) then
+				state[k] = data[k]
+			end
+		end
+		return true
+	end
+
+	loadPresetStoreFromDisk()
+	local autoLoadedOnStart = false
+	if presetStore.AutoLoad then
+		autoLoadedOnStart = applySlotDataToState(presetStore.ActiveSlot)
+	end
+
+	local originalLighting = {
+		GlobalShadows = Lighting.GlobalShadows,
+		ShadowSoftness = Lighting.ShadowSoftness,
+		Brightness = Lighting.Brightness,
+		EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+		EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+		OutdoorAmbient = Lighting.OutdoorAmbient,
+		Ambient = Lighting.Ambient,
+		ClockTime = Lighting.ClockTime,
+		ExposureCompensation = Lighting.ExposureCompensation,
+		FogEnd = Lighting.FogEnd
+	}
+
+	local originalWater = {}
+	pcall(function()
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			originalWater.Reflectance = terrain.WaterReflectance
+			originalWater.Transparency = terrain.WaterTransparency
+		end
+	end)
+
+	local hiddenEffects = {}
+	local customInstances = {}
+	local connections = {}
+
+	local modifiedParts = {}
+	local modifiedAvatarParts = {}
+	local trackedCharConns = {}
+	local manualInclude = {}
+	local manualExclude = {}
+	local lastPickedPart = nil
+	local hoveredPart = nil
+	local hoverBox = nil
+	local scanToken = 0
+
+	local camPos = Vector3.zero
+	local camRot = Vector2.zero
+	local savedCamType = nil
+	local savedWalkSpeed = 16
+	local savedJumpPower = 50
+
+	local function trackConn(conn)
+		if conn then table.insert(connections, conn) end
+		return conn
+	end
+
+	local skyPresets = {
+		SUNSET = {
+			Bk = "rbxassetid://600830446",
+			Dn = "rbxassetid://600831635",
+			Ft = "rbxassetid://600832720",
+			Lf = "rbxassetid://600886090",
+			Rt = "rbxassetid://600833862",
+			Up = "rbxassetid://600835177"
+		},
+		CLEAR = {
+			Bk = "rbxassetid://151165214",
+			Dn = "rbxassetid://151165197",
+			Ft = "rbxassetid://151165224",
+			Lf = "rbxassetid://151165191",
+			Rt = "rbxassetid://151165206",
+			Up = "rbxassetid://151165227"
+		},
+		NIGHT = {
+			Bk = "rbxassetid://12064107",
+			Dn = "rbxassetid://12064152",
+			Ft = "rbxassetid://12064121",
+			Lf = "rbxassetid://12063984",
+			Rt = "rbxassetid://12064115",
+			Up = "rbxassetid://12064131"
+		}
+	}
+
+	local function forceFutureTechnology()
+		if type(sethiddenproperty) == "function" then
+			pcall(sethiddenproperty, Lighting, "Technology", Enum.Technology.Future)
+		end
+		pcall(function()
+			Lighting.Technology = Enum.Technology.Future
+		end)
+	end
+
+	-- ================= SISTEM PLANAR REALTIME REFLECTION =================
+	local realtimeFolder = nil
+	local mirroredAvatars = {}
+	local currentFloorY = nil
+
+	local function destroyRealtimeReflections()
+		for plr, entry in pairs(mirroredAvatars) do
+			if entry and entry.parts then
+				for _, info in pairs(entry.parts) do
+					if info.clone and info.clone.Parent then
+						pcall(function() info.clone:Destroy() end)
+					end
+				end
+			end
+			mirroredAvatars[plr] = nil
+		end
+		if realtimeFolder and realtimeFolder.Parent then
+			pcall(function() realtimeFolder:Destroy() end)
+		end
+		realtimeFolder = nil
+		currentFloorY = nil
+	end
+
+	local function ensureRealtimeFolder()
+		if realtimeFolder and realtimeFolder.Parent then return realtimeFolder end
+		local f = Instance.new("Folder")
+		f.Name = "SolaraRealtimeReflections"
+		f.Archivable = false
+		f.Parent = workspace.CurrentCamera or workspace
+		realtimeFolder = f
+		return f
+	end
+
+	local function mirrorCFrameAcrossY(cf, planeY)
+		local p = cf.Position
+		local mPos = Vector3.new(p.X, 2 * planeY - p.Y, p.Z)
+		local r = cf.RightVector
+		local u = cf.UpVector
+		local l = cf.LookVector
+		local mr = Vector3.new(r.X, -r.Y, r.Z)
+		local mu = Vector3.new(-u.X, u.Y, -u.Z)
+		local ml = Vector3.new(l.X, -l.Y, l.Z)
+		return CFrame.fromMatrix(mPos, mr, mu, ml)
+	end
+
+	local function createMirroredPartClone(origPart, parentFolder)
+		if not origPart or not origPart:IsA("BasePart") then return nil end
+		if origPart.Name == "HumanoidRootPart" or origPart.Transparency >= 0.95 then return nil end
+
+		local ok, clone = pcall(function() return origPart:Clone() end)
+		if not ok or not clone then return nil end
+
+		for _, child in ipairs(clone:GetChildren()) do
+			if not (child:IsA("SpecialMesh") or child:IsA("DataModelMesh") or child:IsA("Decal") or child:IsA("Texture")) then
+				pcall(function() child:Destroy() end)
+			end
+		end
+
+		clone.Name = "MirrorProxy"
+		clone.Anchored = true
+		clone.CanCollide = false
+		clone.CanQuery = false
+		clone.CanTouch = false
+		clone.CastShadow = false
+		clone.Archivable = false
+		clone.Parent = parentFolder
+		return clone
+	end
+
+	local function detectCurrentGroundY()
+		local cam = workspace.CurrentCamera
+		local origin = cam and cam.CFrame.Position or Vector3.zero
+		local char = localPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root and not state.FreeCam then
+			origin = root.Position
+		end
+
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local exclude = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then table.insert(exclude, plr.Character) end
+		end
+		if realtimeFolder then table.insert(exclude, realtimeFolder) end
+		params.FilterDescendantsInstances = exclude
+		params.IgnoreWater = false
+
+		local hit = workspace:Raycast(origin + Vector3.new(0, 1.5, 0), Vector3.new(0, -45, 0), params)
+		if hit then return hit.Position.Y end
+		if root then return root.Position.Y - 3 end
+		return currentFloorY or (origin.Y - 5)
+	end
+
+	local function updateRealtimeReflections()
+		if state.Closed or not state.Enabled or not state.GroundGloss or state.SSRMode ~= "REALTIME" then
+			if realtimeFolder then destroyRealtimeReflections() end
+			return
+		end
+
+		local folder = ensureRealtimeFolder()
+		local detectedY = detectCurrentGroundY()
+		if currentFloorY == nil then
+			currentFloorY = detectedY
+		else
+			currentFloorY = currentFloorY + (detectedY - currentFloorY) * 0.35
+		end
+
+		local cam = workspace.CurrentCamera
+		local camPosNow = cam and cam.CFrame.Position or Vector3.zero
+		local reflectAlpha = math.clamp(0.28 + (state.GlossReflect * 0.50), 0.25, 0.78)
+
+		local activePlayers = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			activePlayers[plr] = true
+			local char = plr.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local inRange = root and ((root.Position - camPosNow).Magnitude <= 115)
+
+			if not char or not inRange then
+				if mirroredAvatars[plr] then
+					for _, info in pairs(mirroredAvatars[plr].parts) do
+						if info.clone and info.clone.Parent then info.clone:Destroy() end
+					end
+					mirroredAvatars[plr] = nil
+				end
+			else
+				local entry = mirroredAvatars[plr]
+				if not entry or entry.character ~= char then
+					if entry then
+						for _, info in pairs(entry.parts) do
+							if info.clone and info.clone.Parent then info.clone:Destroy() end
+						end
+					end
+					entry = { character = char, parts = {} }
+					mirroredAvatars[plr] = entry
+				end
+
+				local seen = {}
+				for _, inst in ipairs(char:GetDescendants()) do
+					if inst:IsA("BasePart") and inst.Name ~= "HumanoidRootPart" and inst.Transparency < 0.95 then
+						seen[inst] = true
+						local pInfo = entry.parts[inst]
+						if not pInfo or not pInfo.clone or not pInfo.clone.Parent then
+							local cl = createMirroredPartClone(inst, folder)
+							if cl then
+								pInfo = { clone = cl, origTrans = inst.Transparency }
+								entry.parts[inst] = pInfo
+							end
+						end
+						if pInfo and pInfo.clone then
+							pInfo.clone.CFrame = mirrorCFrameAcrossY(inst.CFrame, currentFloorY)
+							pInfo.clone.Color = inst.Color
+							local baseT = math.max(inst.Transparency, 0)
+							pInfo.clone.Transparency = math.clamp(1 - ((1 - baseT) * reflectAlpha), 0.22, 0.92)
+						end
+					end
+				end
+
+				for origP, pInfo in pairs(entry.parts) do
+					if not seen[origP] or not origP.Parent then
+						if pInfo.clone and pInfo.clone.Parent then pInfo.clone:Destroy() end
+						entry.parts[origP] = nil
+					end
+				end
+			end
+		end
+
+		for plr, entry in pairs(mirroredAvatars) do
+			if not activePlayers[plr] then
+				for _, info in pairs(entry.parts) do
+					if info.clone and info.clone.Parent then info.clone:Destroy() end
+				end
+				mirroredAvatars[plr] = nil
+			end
+		end
+	end
+
+	-- ================= SISTEM PARTICLE =================
+	local particleHost = nil
+	local snowEmitter = nil
+	local rainEmitter = nil
+	local autumnEmitter = nil
+	local fireworkFolder = nil
+
+	local function ensureParticleHost()
+		if particleHost and particleHost.Parent then return particleHost end
+
+		local p = Instance.new("Part")
+		p.Name = "SolaraParticleSkyHost"
+		p.Size = Vector3.new(95, 1, 95)
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Transparency = 1
+		p.Archivable = false
+		p.Parent = workspace.CurrentCamera or workspace
+		particleHost = p
+
+		local snow = Instance.new("ParticleEmitter")
+		snow.Name = "SolaraSnow"
+		snow.Enabled = false
+		snow.EmissionDirection = Enum.NormalId.Bottom
+		snow.Lifetime = NumberRange.new(5, 8)
+		snow.Speed = NumberRange.new(3, 7)
+		snow.SpreadAngle = Vector2.new(25, 25)
+		snow.Acceleration = Vector3.new(1.5, -2.5, 1.5)
+		snow.Rotation = NumberRange.new(0, 360)
+		snow.RotSpeed = NumberRange.new(-45, 45)
+		snow.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.22),
+			NumberSequenceKeypoint.new(0.8, 0.28),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+		snow.Color = ColorSequence.new(Color3.fromRGB(245, 250, 255))
+		snow.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0.85, 0.25),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+		snow.LightEmission = 0.25
+		snow.Parent = p
+		snowEmitter = snow
+
+		local rain = Instance.new("ParticleEmitter")
+		rain.Name = "SolaraRain"
+		rain.Enabled = false
+		rain.EmissionDirection = Enum.NormalId.Bottom
+		rain.Lifetime = NumberRange.new(1.1, 1.7)
+		rain.Speed = NumberRange.new(48, 68)
+		rain.SpreadAngle = Vector2.new(5, 5)
+		rain.Acceleration = Vector3.new(2, -45, 1)
+		rain.Squash = NumberSequence.new(2.7)
+		rain.Size = NumberSequence.new(0.14)
+		rain.Color = ColorSequence.new(Color3.fromRGB(190, 225, 255))
+		rain.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.42),
+			NumberSequenceKeypoint.new(0.8, 0.5),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+		rain.LightEmission = 0.2
+		rain.Parent = p
+		rainEmitter = rain
+
+		local autumn = Instance.new("ParticleEmitter")
+		autumn.Name = "SolaraAutumn"
+		autumn.Enabled = false
+		autumn.EmissionDirection = Enum.NormalId.Bottom
+		autumn.Lifetime = NumberRange.new(5.5, 9)
+		autumn.Speed = NumberRange.new(3, 6)
+		autumn.SpreadAngle = Vector2.new(35, 35)
+		autumn.Acceleration = Vector3.new(3.5, -2.0, 2.5)
+		autumn.Rotation = NumberRange.new(0, 360)
+		autumn.RotSpeed = NumberRange.new(-140, 140)
+		autumn.Squash = NumberSequence.new(-0.35)
+		autumn.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.34),
+			NumberSequenceKeypoint.new(0.85, 0.42),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+		autumn.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 145, 35)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(235, 70, 25)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 205, 55))
+		})
+		autumn.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.1),
+			NumberSequenceKeypoint.new(0.85, 0.15),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+		autumn.LightEmission = 0.15
+		autumn.Parent = p
+		autumnEmitter = autumn
+
+		local fwFolder = Instance.new("Folder")
+		fwFolder.Name = "SolaraFireworks"
+		fwFolder.Parent = workspace.CurrentCamera or workspace
+		fireworkFolder = fwFolder
+
+		return p
+	end
+
+	local function updateParticleSettings()
+		ensureParticleHost()
+		if snowEmitter then
+			snowEmitter.Enabled = state.SnowEnabled and (state.SnowFreq > 0)
+			snowEmitter.Rate = math.floor(state.SnowFreq * 190)
+		end
+		if rainEmitter then
+			rainEmitter.Enabled = state.RainEnabled and (state.RainFreq > 0)
+			rainEmitter.Rate = math.floor(state.RainFreq * 440)
+		end
+		if autumnEmitter then
+			autumnEmitter.Enabled = state.AutumnEnabled and (state.AutumnFreq > 0)
+			autumnEmitter.Rate = math.floor(state.AutumnFreq * 100)
+		end
+	end
+
+	local fireworkPalettes = {
+		{ Color3.fromRGB(0, 185, 255), Color3.fromRGB(140, 235, 255) },
+		{ Color3.fromRGB(45, 130, 255), Color3.fromRGB(255, 215, 75) },
+		{ Color3.fromRGB(0, 235, 255), Color3.fromRGB(255, 255, 255) },
+		{ Color3.fromRGB(85, 160, 255), Color3.fromRGB(255, 95, 210) }
+	}
+
+	local function spawnNewYearFirework()
+		if state.Closed or not state.FireworkEnabled or state.FireworkFreq <= 0 then return end
+		ensureParticleHost()
+
+		local cam = workspace.CurrentCamera
+		local originBase = cam and cam.CFrame.Position or Vector3.zero
+		local char = localPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root and not state.FreeCam then
+			originBase = root.Position
+		end
+
+		local offsetX = (math.random() - 0.5) * 120
+		local offsetZ = (math.random() - 0.5) * 120
+		local startPos = Vector3.new(originBase.X + offsetX, originBase.Y + 4, originBase.Z + offsetZ)
+		local burstHeight = math.random(44, 78)
+		local palette = fireworkPalettes[math.random(1, #fireworkPalettes)]
+
+		local shell = Instance.new("Part")
+		shell.Size = Vector3.new(0.6, 0.6, 0.6)
+		shell.Position = startPos
+		shell.Anchored = true
+		shell.CanCollide = false
+		shell.CanQuery = false
+		shell.CanTouch = false
+		shell.CastShadow = false
+		shell.Transparency = 1
+		shell.Archivable = false
+		shell.Parent = fireworkFolder
+
+		local trail = Instance.new("ParticleEmitter")
+		trail.Rate = 75
+		trail.Lifetime = NumberRange.new(0.25, 0.45)
+		trail.Speed = NumberRange.new(1, 3)
+		trail.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.35),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+		trail.Color = ColorSequence.new(palette[1], palette[2])
+		trail.LightEmission = 1
+		trail.Parent = shell
+
+		local burst = Instance.new("ParticleEmitter")
+		burst.Enabled = false
+		burst.Rate = 0
+		burst.Lifetime = NumberRange.new(1.2, 2.0)
+		burst.Speed = NumberRange.new(18, 40)
+		burst.SpreadAngle = Vector2.new(180, 180)
+		burst.Drag = 2.4
+		burst.Acceleration = Vector3.new(0, -22, 0)
+		burst.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.55),
+			NumberSequenceKeypoint.new(0.65, 0.38),
+			NumberSequenceKeypoint.new(1, 0)
+		})
+		burst.Color = ColorSequence.new(palette[1], palette[2])
+		burst.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.75, 0.15),
+			NumberSequenceKeypoint.new(1, 1)
+		})
+		burst.LightEmission = 1
+		burst.Parent = shell
+
+		task.spawn(function()
+			local launchTime = 0.62
+			local elapsed = 0
+			while elapsed < launchTime and shell and shell.Parent and not state.Closed do
+				local dt = RunService.RenderStepped:Wait()
+				elapsed = elapsed + dt
+				local alpha = math.clamp(elapsed / launchTime, 0, 1)
+				local ease = 1 - ((1 - alpha) ^ 2)
+				shell.Position = startPos + Vector3.new(0, burstHeight * ease, 0)
+			end
+			if shell and shell.Parent and not state.Closed then
+				trail.Enabled = false
+				burst:Emit(math.random(60, 90))
+			end
+			task.delay(2.4, function()
+				if shell and shell.Parent then shell:Destroy() end
+			end)
+		end)
+	end
+
+	local function destroyParticles()
+		if particleHost and particleHost.Parent then
+			pcall(function() particleHost:Destroy() end)
+		end
+		particleHost = nil
+		snowEmitter = nil
+		rainEmitter = nil
+		autumnEmitter = nil
+		if fireworkFolder and fireworkFolder.Parent then
+			pcall(function() fireworkFolder:Destroy() end)
+		end
+		fireworkFolder = nil
+	end
+
+	-- ================= SISTEM GLOSSY PLASTIC AVATAR =================
+	local function isValidAvatarPart(part)
+		if not part or not part:IsA("BasePart") then return false end
+		if part.Name == "HumanoidRootPart" or part.Transparency >= 0.95 then
+			return false
+		end
+		return true
+	end
+
+	local function applyGlossToAvatarPart(part)
+		if not isValidAvatarPart(part) then return end
+		if not modifiedAvatarParts[part] then
+			modifiedAvatarParts[part] = {
+				Material = part.Material,
+				Reflectance = part.Reflectance
+			}
+		end
+		pcall(function()
+			part.Material = Enum.Material.SmoothPlastic
+			part.Reflectance = state.AvatarGloss
+		end)
+	end
+
+	local function restoreSingleAvatarPart(part)
+		local data = modifiedAvatarParts[part]
+		if not data then return end
+		if part and part.Parent then
+			pcall(function()
+				part.Material = data.Material
+				part.Reflectance = data.Reflectance
+			end)
+		end
+		modifiedAvatarParts[part] = nil
+	end
+
+	local function restoreCharacterParts(char)
+		if not char then return end
+		for _, inst in ipairs(char:GetDescendants()) do
+			if inst:IsA("BasePart") and modifiedAvatarParts[inst] then
+				restoreSingleAvatarPart(inst)
+			end
+		end
+	end
+
+	local function restoreAllAvatarParts()
+		for part, data in pairs(modifiedAvatarParts) do
+			if part and part.Parent then
+				pcall(function()
+					part.Material = data.Material
+					part.Reflectance = data.Reflectance
+				end)
+			end
+		end
+		modifiedAvatarParts = {}
+	end
+
+	local function refreshAvatarGlossIntensity()
+		for part, _ in pairs(modifiedAvatarParts) do
+			if part and part.Parent then
+				pcall(function()
+					part.Material = Enum.Material.SmoothPlastic
+					part.Reflectance = state.AvatarGloss
+				end)
+			end
+		end
+	end
+
+	local function shouldPlayerAvatarGloss(plr)
+		if not state.Enabled or not plr then return false end
+		if plr == localPlayer then
+			return state.AvatarMyGloss
+		else
+			return state.AvatarOtherGloss
+		end
+	end
+
+	local function updatePlayerAvatar(plr)
+		if not plr or not plr.Character then return end
+		local char = plr.Character
+
+		if not trackedCharConns[char] then
+			trackedCharConns[char] = trackConn(char.DescendantAdded:Connect(function(inst)
+				if state.Closed or not state.Enabled then return end
+				if inst:IsA("BasePart") and shouldPlayerAvatarGloss(plr) then
+					task.defer(function()
+						if state.Enabled and shouldPlayerAvatarGloss(plr) and inst and inst.Parent then
+							applyGlossToAvatarPart(inst)
+						end
+					end)
+				end
+			end))
+		end
+
+		if shouldPlayerAvatarGloss(plr) then
+			for _, inst in ipairs(char:GetDescendants()) do
+				if inst:IsA("BasePart") then
+					applyGlossToAvatarPart(inst)
+				end
+			end
+		else
+			restoreCharacterParts(char)
+		end
+	end
+
+	local function refreshAllAvatars()
+		if not state.Enabled then
+			restoreAllAvatarParts()
+			return
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			updatePlayerAvatar(plr)
+		end
+	end
+
+	local function bindPlayerAvatarEvents(plr)
+		trackConn(plr.CharacterAdded:Connect(function()
+			if state.Closed then return end
+			task.wait(0.2)
+			updatePlayerAvatar(plr)
+		end))
+		trackConn(plr.CharacterAppearanceLoaded:Connect(function()
+			if state.Closed then return end
+			task.wait(0.1)
+			updatePlayerAvatar(plr)
+		end))
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		bindPlayerAvatarEvents(plr)
+	end
+	trackConn(Players.PlayerAdded:Connect(function(plr)
+		if state.Closed then return end
+		bindPlayerAvatarEvents(plr)
+	end))
+
+	-- ================= SISTEM KLASIFIKASI & TARGET GLOSSY MAP =================
+	local buildingKeywords = {
+		"wall", "dinding", "tembok", "roof", "atap", "ceiling", "plafon",
+		"window", "jendela", "door", "pintu", "pillar", "tiang", "house", "rumah", "building"
+	}
+
+	local propKeywords = {
+		"tree", "pohon", "leaf", "daun", "bush", "semak", "crate", "peti",
+		"table", "meja", "chair", "kursi", "car", "mobil", "vehicle", "fence", "pagar", "prop"
+	}
+
+	local function isPlayerCharacterPart(part)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character and part:IsDescendantOf(plr.Character) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function classifyPartCategory(part)
+		local fullName = string.lower(part.Name .. " " .. (part.Parent and part.Parent.Name or ""))
+
+		for _, kw in ipairs(buildingKeywords) do
+			if string.find(fullName, kw, 1, true) then return "BUILDING" end
+		end
+		for _, kw in ipairs(propKeywords) do
+			if string.find(fullName, kw, 1, true) then return "PROP" end
+		end
+
+		local upY = part.CFrame.UpVector.Y
+		local sz = part.Size
+
+		if upY < 0.55 then return "BUILDING" end
+
+		local char = localPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root then
+			local topY = part.Position.Y + (sz.Y * 0.5)
+			if topY > (root.Position.Y + 7.5) and sz.Y < 8 then
+				return "BUILDING"
+			end
+		end
+
+		if upY < 0.92 then
+			if sz.X >= 6 or sz.Z >= 6 then return "SLOPE" else return "PROP" end
+		end
+
+		if sz.X < 10 or sz.Z < 10 then
+			if sz.Y <= 6 and ((sz.X >= 3 and sz.Z >= 3) or (sz.X >= 8 or sz.Z >= 8)) then
+				return "SMALL_TILE"
+			else
+				return "PROP"
+			end
+		end
+
+		return "FLAT_GROUND"
+	end
+
+	local function shouldPartBeGlossy(part)
+		if not part or not part:IsA("BasePart") then return false end
+		if part:IsA("Terrain") or part:IsA("Seat") or part:IsA("VehicleSeat") then return false end
+		if isPlayerCharacterPart(part) then return false end
+
+		if manualExclude[part] then return false end
+		if manualInclude[part] then return true end
+
+		local origTrans = modifiedParts[part] and modifiedParts[part].Transparency or part.Transparency
+		if origTrans >= 0.85 or not part.CanCollide then
+			return false
+		end
+
+		local cat = classifyPartCategory(part)
+		if cat == "FLAT_GROUND" then return state.TargetFlatGround
+		elseif cat == "SLOPE" then return state.TargetSlopes
+		elseif cat == "SMALL_TILE" then return state.TargetSmallTiles
+		elseif cat == "BUILDING" then return state.TargetBuildings
+		elseif cat == "PROP" then return state.TargetProps
+		end
+
+		return false
+	end
+
+	local function computeTintedGlassColor(origColor)
+		-- Diperbaiki: pada 65% kecerahan warna tetap natural sesuai tekstur asli, bisa digelapkan/diterangkan
+		local brightScale = 0.25 + (state.GlassBrightness * 1.15)
+		local tint = glassTints[state.GlassTint] or glassTints.ASLI
+		return Color3.new(
+			math.clamp(origColor.R * brightScale * tint.R, 0, 1),
+			math.clamp(origColor.G * brightScale * tint.G, 0, 1),
+			math.clamp(origColor.B * brightScale * tint.B, 0, 1)
+		)
+	end
+
+	local function capturePartOriginalData(part)
+		if modifiedParts[part] then return modifiedParts[part] end
+
+		local mv = ""
+		pcall(function() mv = part.MaterialVariant end)
+
+		local savedSAs = {}
+		local colorMapForProxy = nil
+		for _, child in ipairs(part:GetChildren()) do
+			if child:IsA("SurfaceAppearance") then
+				table.insert(savedSAs, child)
+				if child.ColorMap ~= "" and not colorMapForProxy then
+					colorMapForProxy = child.ColorMap
+				end
+			end
+		end
+
+		local savedChildTex = {}
+		for _, child in ipairs(part:GetChildren()) do
+			if (child:IsA("Texture") or child:IsA("Decal")) and child.Name ~= "SolaraShader_PBRProxy" then
+				savedChildTex[child] = child.Transparency
+			end
+		end
+
+		local data = {
+			Material = part.Material,
+			MaterialVariant = mv,
+			Reflectance = part.Reflectance,
+			Color = part.Color,
+			Transparency = part.Transparency,
+			SurfaceAppearances = savedSAs,
+			ColorMapForProxy = colorMapForProxy,
+			PBRProxy = nil,
+			ChildTextures = savedChildTex
+		}
+		modifiedParts[part] = data
+		return data
+	end
+
+	local function applySSRStyleToPart(part, orig)
+		local mode = state.SSRMode or "GLOSS"
+		local baseCol = computeTintedGlassColor(orig.Color)
+
+		if orig.SurfaceAppearances and #orig.SurfaceAppearances > 0 then
+			for _, sa in ipairs(orig.SurfaceAppearances) do
+				if sa and sa.Parent == part then
+					pcall(function() sa.Parent = nil end)
+				end
+			end
+			local hasMeshTex = part:IsA("MeshPart") and part.TextureID ~= ""
+			if not hasMeshTex and orig.ColorMapForProxy and not orig.PBRProxy then
+				local pTex = Instance.new("Texture")
+				pTex.Name = "SolaraShader_PBRProxy"
+				pTex.Face = Enum.NormalId.Top
+				pTex.Texture = orig.ColorMapForProxy
+				pTex.StudsPerTileU = math.clamp(math.max(part.Size.X, 10), 8, 24)
+				pTex.StudsPerTileV = math.clamp(math.max(part.Size.Z, 10), 8, 24)
+				pTex.Transparency = 0.32
+				pTex.Archivable = false
+				pTex.Parent = part
+				orig.PBRProxy = pTex
+			end
+		end
+
+		pcall(function()
+			if part.MaterialVariant ~= "" then
+				part.MaterialVariant = ""
+			end
+		end)
+
+		local texBlend = (mode == "MIRROR" or mode == "REALTIME") and 0.42 or 0.28
+		if orig.PBRProxy and orig.PBRProxy.Parent then
+			orig.PBRProxy.Transparency = texBlend
+		end
+		if orig.ChildTextures then
+			for texObj, origT in pairs(orig.ChildTextures) do
+				if texObj and texObj.Parent then
+					pcall(function()
+						texObj.Transparency = math.clamp(math.max(origT, texBlend), 0, 0.85)
+					end)
+				end
+			end
+		end
+
+		if mode == "MIRROR" then
+			part.Material = Enum.Material.SmoothPlastic
+			part.Reflectance = math.clamp(0.35 + (state.GlossReflect * 0.65), 0.35, 1)
+			part.Color = Color3.new(baseCol.R * 0.72, baseCol.G * 0.72, baseCol.B * 0.72)
+			part.Transparency = orig.Transparency
+		elseif mode == "FRESNEL" then
+			part.Material = Enum.Material.Glass
+			part.Reflectance = math.clamp(state.GlossReflect * 1.15, 0, 1)
+			part.Color = baseCol
+			part.Transparency = math.max(orig.Transparency, 0.04)
+		elseif mode == "REALTIME" then
+			part.Material = Enum.Material.SmoothPlastic
+			part.Reflectance = math.clamp(0.30 + (state.GlossReflect * 0.70), 0.30, 1)
+			part.Color = baseCol
+			local rtTrans = math.clamp(0.32 - (state.GlossReflect * 0.16), 0.14, 0.32)
+			part.Transparency = math.max(orig.Transparency, rtTrans)
+		else
+			part.Material = Enum.Material.SmoothPlastic
+			part.Reflectance = state.GlossReflect
+			part.Color = baseCol
+			part.Transparency = orig.Transparency
+		end
+	end
+
+	local function restorePartPropertiesFromData(part, data)
+		if not part or not part.Parent or not data then return end
+		pcall(function()
+			if data.PBRProxy and data.PBRProxy.Parent then
+				data.PBRProxy:Destroy()
+			end
+			if data.SurfaceAppearances then
+				for _, sa in ipairs(data.SurfaceAppearances) do
+					if sa and sa.Parent == nil then sa.Parent = part end
+				end
+			end
+			if data.ChildTextures then
+				for texObj, origT in pairs(data.ChildTextures) do
+					if texObj and texObj.Parent then texObj.Transparency = origT end
+				end
+			end
+			part.Material = data.Material
+			if data.MaterialVariant ~= nil then
+				part.MaterialVariant = data.MaterialVariant
+			end
+			part.Reflectance = data.Reflectance
+			part.Color = data.Color
+			if data.Transparency ~= nil then
+				part.Transparency = data.Transparency
+			end
+		end)
+	end
+
+	local function restoreSinglePart(part)
+		local data = modifiedParts[part]
+		if not data then return end
+		restorePartPropertiesFromData(part, data)
+		modifiedParts[part] = nil
+	end
+
+	local function evaluateAndApplyPart(part)
+		if not part or not part:IsA("BasePart") then return end
+		if isPlayerCharacterPart(part) then return end
+
+		if state.Enabled and state.GroundGloss and shouldPartBeGlossy(part) then
+			local orig = capturePartOriginalData(part)
+			pcall(function() applySSRStyleToPart(part, orig) end)
+		else
+			if modifiedParts[part] then restoreSinglePart(part) end
+		end
+	end
+
+	local function refreshGroundGlossLevels()
+		for part, orig in pairs(modifiedParts) do
+			if part and part.Parent then
+				pcall(function() applySSRStyleToPart(part, orig) end)
+			end
+		end
+	end
+
+	local function restoreAllParts()
+		scanToken = scanToken + 1
+		for part, data in pairs(modifiedParts) do
+			restorePartPropertiesFromData(part, data)
+		end
+		modifiedParts = {}
+	end
+
+	local function rescanWorkspaceTargets()
+		if not state.Enabled or not state.GroundGloss then
+			restoreAllParts()
+			destroyRealtimeReflections()
+			return
+		end
+
+		if state.SSRMode ~= "REALTIME" then
+			destroyRealtimeReflections()
+		end
+
+		scanToken = scanToken + 1
+		local myToken = scanToken
+		task.spawn(function()
+			local descendants = workspace:GetDescendants()
+			for i, inst in ipairs(descendants) do
+				if state.Closed or not state.Enabled or not state.GroundGloss or scanToken ~= myToken then
+					return
+				end
+				if inst:IsA("BasePart") then
+					evaluateAndApplyPart(inst)
+				end
+				if i % 450 == 0 then
+					task.wait()
+				end
+			end
+		end)
+	end
+
+	local function getPartTextureSignature(part)
+		if not part then return nil end
+		local saved = modifiedParts[part]
+
+		if saved and saved.ColorMapForProxy and saved.ColorMapForProxy ~= "" then
+			return "PBR:" .. tostring(saved.ColorMapForProxy)
+		end
+		local sa = part:FindFirstChildOfClass("SurfaceAppearance")
+		if sa and sa.ColorMap ~= "" then
+			return "PBR:" .. tostring(sa.ColorMap)
+		end
+
+		if part:IsA("MeshPart") and part.TextureID ~= "" then
+			return "MESH_TEX:" .. tostring(part.TextureID)
+		end
+
+		for _, child in ipairs(part:GetChildren()) do
+			if (child:IsA("Texture") or child:IsA("Decal")) and child.Name ~= "SolaraShader_PBRProxy" and child.Texture ~= "" then
+				return "TEX:" .. tostring(child.Texture)
+			end
+		end
+
+		local mv = saved and saved.MaterialVariant or ""
+		if mv == "" then pcall(function() mv = part.MaterialVariant end) end
+		if mv ~= "" then return "MV:" .. tostring(mv) end
+
+		local origMat = saved and saved.Material or part.Material
+		local origCol = saved and saved.Color or part.Color
+		return string.format("MAT:%s_%.2f_%.2f_%.2f", tostring(origMat), origCol.R, origCol.G, origCol.B)
+	end
+
+	local function applySameSignatureAsLastPicked()
+		if not lastPickedPart or not lastPickedPart.Parent then return 0 end
+		local targetSig = getPartTextureSignature(lastPickedPart)
+		if not targetSig then return 0 end
+
+		local makeGlossy = (manualInclude[lastPickedPart] == true) or shouldPartBeGlossy(lastPickedPart)
+		local count = 0
+
+		for _, inst in ipairs(workspace:GetDescendants()) do
+			if inst:IsA("BasePart") and not inst:IsA("Terrain") and not isPlayerCharacterPart(inst) then
+				if getPartTextureSignature(inst) == targetSig then
+					if makeGlossy then
+						manualExclude[inst] = nil
+						manualInclude[inst] = true
+					else
+						manualInclude[inst] = nil
+						manualExclude[inst] = true
+					end
+					if state.Enabled and state.GroundGloss then
+						evaluateAndApplyPart(inst)
+					end
+					count = count + 1
+				end
+			end
+		end
+		return count
+	end
+
+	-- ================= SISTEM LIGHTING, COLOR GRADING & POST-PROCESSING =================
+	local function computeTemperatureTint(tempVal)
+		local t = math.clamp(tempVal or 0, -1, 1)
+		if t >= 0 then
+			return Color3.new(1, 1 - (t * 0.14), 1 - (t * 0.34))
+		else
+			local cool = -t
+			return Color3.new(1 - (cool * 0.30), 1 - (cool * 0.09), 1)
+		end
+	end
+
+	local function updateColorGradingEffects()
+		if not state.Enabled then return end
+		local cPreset = colorPresets[state.ColorPreset] or colorPresets.WARM
+
+		local expVal = state.Exposure or 0
+		local contVal = state.Contrast or 0
+		local highVal = state.Highlight or 0
+		local shadVal = state.Shadow or 0
+		local satVal = state.Saturation or 0
+		local tempVal = state.Temperature or 0
+		local sharpVal = state.Sharpen or 0
+
+		pcall(function()
+			local baseBright = state.HDR and 2.65 or 2.0
+			Lighting.Brightness = math.clamp(baseBright + (highVal * 0.65), 0.3, 6.0)
+			Lighting.ExposureCompensation = math.clamp((state.HDR and 0.16 or 0) + expVal, -3, 3)
+
+			local baseOut = cPreset.Outdoor
+			local baseAmb = cPreset.Ambient
+			if shadVal >= 0 then
+				Lighting.OutdoorAmbient = baseOut:Lerp(Color3.fromRGB(185, 188, 198), shadVal * 0.85)
+				Lighting.Ambient = baseAmb:Lerp(Color3.fromRGB(145, 148, 158), shadVal * 0.85)
+			else
+				local crush = -shadVal
+				Lighting.OutdoorAmbient = baseOut:Lerp(Color3.fromRGB(18, 20, 28), crush * 0.88)
+				Lighting.Ambient = baseAmb:Lerp(Color3.fromRGB(5, 6, 10), crush * 0.92)
+			end
+
+			local baseSoft = (state.SSRMode == "MIRROR") and 0.12 or 0.20
+			Lighting.ShadowSoftness = math.clamp(baseSoft * (1 - sharpVal * 0.88), 0.01, 1)
+		end)
+
+		local tempTint = computeTemperatureTint(tempVal)
+
+		local cc = Lighting:FindFirstChild("SolaraShader_Color")
+		if cc and cc:IsA("ColorCorrectionEffect") then
+			pcall(function()
+				cc.Brightness = math.clamp((highVal * 0.04) + (shadVal * 0.03), -0.35, 0.35)
+				cc.Contrast = math.clamp(contVal + (state.HDR and 0.08 or 0) + (sharpVal * 0.14), -1, 2)
+				cc.Saturation = math.clamp(satVal + (state.HDR and 0.06 or 0), -1, 2)
+				cc.TintColor = tempTint
+			end)
+		end
+
+		local atm = Lighting:FindFirstChild("SolaraShader_Atmosphere")
+		if atm and atm:IsA("Atmosphere") then
+			local modeBoost = (state.SSRMode == "MIRROR" or state.SSRMode == "FRESNEL") and 0.12 or 0
+			local baseGlare = state.HDR and (0.35 + state.GlossReflect * 0.35 + modeBoost) or (0.20 + modeBoost)
+			pcall(function()
+				atm.Color = tempTint
+				atm.Glare = math.clamp(baseGlare + (highVal * 0.38), 0, 1.5)
+				atm.Haze = math.clamp(1.15 * (1 - sharpVal * 0.78), 0.15, 2.0)
+				atm.Density = math.clamp(0.24 * (1 - sharpVal * 0.35), 0.10, 0.50)
+			end)
+		end
+
+		local sharpBloom = Lighting:FindFirstChild("SolaraShader_Sharpen")
+		if sharpBloom and sharpBloom:IsA("BloomEffect") then
+			pcall(function()
+				sharpBloom.Enabled = (sharpVal > 0.01)
+				sharpBloom.Intensity = sharpVal * 0.22
+				sharpBloom.Size = 8
+				sharpBloom.Threshold = 1.55
+			end)
+		end
+
+		local mainBloom = Lighting:FindFirstChild("SolaraShader_Bloom")
+		if mainBloom and mainBloom:IsA("BloomEffect") then
+			pcall(function()
+				local baseBloomInt = state.HDR and 0.45 or 0.30
+				mainBloom.Intensity = math.clamp(baseBloomInt + (highVal * 0.35), 0.05, 1.5)
+				mainBloom.Threshold = math.clamp(1.25 - (highVal * 0.30), 0.65, 2.2)
+			end)
+		end
+	end
+
+	local function suppressMapEffect(child)
+		if not child or child.Name:sub(1, 13) == "SolaraShader_" then return end
+		if hiddenEffects[child] then return end
+
+		if child:IsA("PostEffect") then
+			hiddenEffects[child] = { kind = "PostEffect", val = child.Enabled }
+			pcall(function() child.Enabled = false end)
+		elseif child:IsA("Atmosphere") then
+			hiddenEffects[child] = { kind = "Atmosphere", val = child.Density }
+			pcall(function() child.Density = 0 end)
+		elseif child:IsA("Sky") and state.SkyPreset ~= "MAP" then
+			hiddenEffects[child] = { kind = "Sky", parent = child.Parent }
+			pcall(function() child.Parent = nil end)
+		end
+	end
+
+	local function clearCustomEffects()
+		for _, inst in ipairs(customInstances) do
+			pcall(function() if inst and inst.Parent then inst:Destroy() end end)
+		end
+		customInstances = {}
+
+		for _, child in ipairs(Lighting:GetChildren()) do
+			if child.Name:sub(1, 13) == "SolaraShader_" then
+				pcall(function() child:Destroy() end)
+			end
+		end
+	end
+
+	local function restoreOriginalEffects()
+		clearCustomEffects()
+		destroyRealtimeReflections()
+		restoreAllParts()
+		restoreAllAvatarParts()
+
+		for obj, data in pairs(hiddenEffects) do
+			pcall(function()
+				if obj then
+					if data.kind == "PostEffect" and obj.Parent then
+						obj.Enabled = data.val
+					elseif data.kind == "Atmosphere" and obj.Parent then
+						obj.Density = data.val
+					elseif data.kind == "Sky" and obj.Parent == nil then
+						obj.Parent = Lighting
+					end
+				end
+			end)
+		end
+		hiddenEffects = {}
+
+		pcall(function()
+			Lighting.GlobalShadows = originalLighting.GlobalShadows
+			Lighting.ShadowSoftness = originalLighting.ShadowSoftness
+			Lighting.Brightness = originalLighting.Brightness
+			Lighting.EnvironmentDiffuseScale = originalLighting.EnvironmentDiffuseScale
+			Lighting.EnvironmentSpecularScale = originalLighting.EnvironmentSpecularScale
+			Lighting.OutdoorAmbient = originalLighting.OutdoorAmbient
+			Lighting.Ambient = originalLighting.Ambient
+			Lighting.ClockTime = originalLighting.ClockTime
+			Lighting.ExposureCompensation = originalLighting.ExposureCompensation
+			Lighting.FogEnd = originalLighting.FogEnd
+		end)
+
+		pcall(function()
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain and originalWater.Reflectance ~= nil then
+				terrain.WaterReflectance = originalWater.Reflectance
+				terrain.WaterTransparency = originalWater.Transparency
+			end
+		end)
+	end
+
+	local function applyLightingValues()
+		forceFutureTechnology()
+
+		pcall(function()
+			Lighting.GlobalShadows = true
+			Lighting.ClockTime = state.ClockTime
+			Lighting.FogEnd = 100000
+
+			if state.SSR or state.GroundGloss or state.AvatarMyGloss or state.AvatarOtherGloss then
+				Lighting.EnvironmentSpecularScale = 1
+				Lighting.EnvironmentDiffuseScale = 1
+			else
+				Lighting.EnvironmentSpecularScale = 0.20
+				Lighting.EnvironmentDiffuseScale = 0.35
+			end
+		end)
+
+		pcall(function()
+			local terrain = workspace:FindFirstChildOfClass("Terrain")
+			if terrain then
+				if state.SSR then
+					terrain.WaterReflectance = 1
+					terrain.WaterTransparency = 0.85
+				elseif originalWater.Reflectance ~= nil then
+					terrain.WaterReflectance = originalWater.Reflectance
+					terrain.WaterTransparency = originalWater.Transparency
+				end
+			end
+		end)
+
+		updateColorGradingEffects()
+	end
+
+	local function rebuildShader()
+		clearCustomEffects()
+
+		for _, child in ipairs(Lighting:GetChildren()) do
+			suppressMapEffect(child)
+		end
+
+		if state.SkyPreset == "MAP" then
+			for obj, data in pairs(hiddenEffects) do
+				if data.kind == "Sky" then
+					pcall(function() if obj and obj.Parent == nil then obj.Parent = Lighting end end)
+					hiddenEffects[obj] = nil
+				end
+			end
+		else
+			local sData = skyPresets[state.SkyPreset]
+			if sData then
+				local sky = Instance.new("Sky")
+				sky.Name = "SolaraShader_Sky"
+				sky.SkyboxBk = sData.Bk
+				sky.SkyboxDn = sData.Dn
+				sky.SkyboxFt = sData.Ft
+				sky.SkyboxLf = sData.Lf
+				sky.SkyboxRt = sData.Rt
+				sky.SkyboxUp = sData.Up
+				sky.CelestialBodiesShown = true
+				sky.Parent = Lighting
+				table.insert(customInstances, sky)
+			end
+		end
+
+		local tempTint = computeTemperatureTint(state.Temperature)
+
+		local atm = Instance.new("Atmosphere")
+		atm.Name = "SolaraShader_Atmosphere"
+		atm.Density = 0.24
+		atm.Offset = 0.25
+		atm.Color = tempTint
+		atm.Decay = Color3.fromRGB(90, 75, 70)
+		atm.Glare = 0.35
+		atm.Haze = 1.15
+		atm.Parent = Lighting
+		table.insert(customInstances, atm)
+
+		if state.Bloom then
+			local bloom = Instance.new("BloomEffect")
+			bloom.Name = "SolaraShader_Bloom"
+			bloom.Intensity = state.HDR and 0.45 or 0.3
+			bloom.Size = 22
+			bloom.Threshold = 1.25
+			bloom.Parent = Lighting
+			table.insert(customInstances, bloom)
+		end
+
+		local sharpBloom = Instance.new("BloomEffect")
+		sharpBloom.Name = "SolaraShader_Sharpen"
+		sharpBloom.Enabled = (state.Sharpen > 0.01)
+		sharpBloom.Intensity = state.Sharpen * 0.22
+		sharpBloom.Size = 8
+		sharpBloom.Threshold = 1.55
+		sharpBloom.Parent = Lighting
+		table.insert(customInstances, sharpBloom)
+
+		local cc = Instance.new("ColorCorrectionEffect")
+		cc.Name = "SolaraShader_Color"
+		cc.Brightness = 0
+		cc.Contrast = state.Contrast
+		cc.Saturation = state.Saturation
+		cc.TintColor = tempTint
+		cc.Parent = Lighting
+		table.insert(customInstances, cc)
+
+		local sun = Instance.new("SunRaysEffect")
+		sun.Name = "SolaraShader_SunRays"
+		sun.Intensity = state.HDR and 0.16 or 0.08
+		sun.Spread = 0.8
+		sun.Parent = Lighting
+		table.insert(customInstances, sun)
+
+		applyLightingValues()
+		rescanWorkspaceTargets()
+		refreshAllAvatars()
+	end
+
+	trackConn(Lighting.ChildAdded:Connect(function(child)
+		if state.Closed or not state.Enabled or not state.LockLighting then return end
+		task.defer(function()
+			if state.Enabled and child and child.Parent == Lighting then
+				suppressMapEffect(child)
+			end
+		end)
+	end))
+
+	trackConn(workspace.DescendantAdded:Connect(function(inst)
+		if state.Closed or not state.Enabled or not state.GroundGloss then return end
+		if inst:IsA("BasePart") then
+			task.defer(function()
+				if state.Enabled and state.GroundGloss and inst and inst.Parent then
+					evaluateAndApplyPart(inst)
+				end
+			end)
+		end
+	end))
+
+	-- ================= LOGIKA FREECAM =================
+	local function setFreeCam(enabled)
+		state.FreeCam = enabled
+		local cam = workspace.CurrentCamera
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+		if enabled then
+			if cam then
+				savedCamType = cam.CameraType
+				camPos = cam.CFrame.Position
+				local rx, ry, _ = cam.CFrame:ToEulerAnglesYXZ()
+				camRot = Vector2.new(rx, ry)
+				cam.CameraType = Enum.CameraType.Scriptable
+			end
+			if hum then
+				savedWalkSpeed = hum.WalkSpeed
+				savedJumpPower = hum.JumpPower
+				hum.WalkSpeed = 0
+				hum.JumpPower = 0
+			end
+		else
+			if cam then
+				cam.CameraType = savedCamType or Enum.CameraType.Custom
+			end
+			if hum then
+				hum.WalkSpeed = savedWalkSpeed
+				hum.JumpPower = savedJumpPower
+			end
+		end
+	end
+
+	-- ================= PEMBUATAN UI =================
+	local guiParent
+	if type(gethui) == "function" then
+		local ok, res = pcall(gethui)
+		if ok and typeof(res) == "Instance" then guiParent = res end
+	end
+	if not guiParent then
+		local ok, cg = pcall(function() return cloneref(game:GetService("CoreGui")) end)
+		if ok and cg then guiParent = cg end
+	end
+	if not guiParent then
+		guiParent = localPlayer:FindFirstChildOfClass("PlayerGui")
+	end
+
+	local oldGui = guiParent:FindFirstChild("SolaraShaderSuite")
+	if oldGui then oldGui:Destroy() end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "SolaraShaderSuite"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.Parent = guiParent
+
+	hoverBox = Instance.new("SelectionBox")
+	hoverBox.Name = "SolaraPickerHighlight"
+	hoverBox.Color3 = Color3.fromRGB(0, 225, 255)
+	hoverBox.SurfaceColor3 = Color3.fromRGB(0, 200, 255)
+	hoverBox.SurfaceTransparency = 0.78
+	hoverBox.LineThickness = 0.04
+	hoverBox.Parent = sg
+
+	local FULL_W, FULL_H = 340, 442
+	local main = Instance.new("Frame")
+	main.Size = UDim2.fromOffset(FULL_W, FULL_H)
+	main.Position = UDim2.fromOffset(24, 90)
+	main.BackgroundColor3 = Color3.fromRGB(15, 17, 26)
+	main.BorderSizePixel = 0
+	main.ClipsDescendants = true
+	main.Parent = sg
+	Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(0, 215, 255)
+	stroke.Thickness = 1.3
+	stroke.Transparency = 0.25
+	stroke.Parent = main
+
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 34)
+	header.BackgroundColor3 = Color3.fromRGB(20, 23, 35)
+	header.BorderSizePixel = 0
+	header.Parent = main
+	Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -68, 1, 0)
+	title.Position = UDim2.fromOffset(12, 0)
+	title.BackgroundTransparency = 1
+	title.Text = "SOLARA SHADER // SSR & COLOR"
+	title.TextColor3 = Color3.fromRGB(0, 225, 255)
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = 11
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = header
+
+	local minBtn = Instance.new("TextButton")
+	minBtn.Size = UDim2.fromOffset(22, 22)
+	minBtn.Position = UDim2.new(1, -54, 0, 6)
+	minBtn.BackgroundColor3 = Color3.fromRGB(36, 42, 60)
+	minBtn.Text = "-"
+	minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.TextSize = 13
+	minBtn.BorderSizePixel = 0
+	minBtn.Parent = header
+	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.fromOffset(22, 22)
+	closeBtn.Position = UDim2.new(1, -28, 0, 6)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(185, 40, 65)
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 11
+	closeBtn.BorderSizePixel = 0
+	closeBtn.Parent = header
+	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+	-- Drag Handler
+	local dragging, dragStart, startPos = false, nil, nil
+	trackConn(header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			dragStart = input.Position
+			startPos = main.Position
+		end
+	end))
+	trackConn(UserInputService.InputChanged:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local delta = input.Position - dragStart
+			main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+	trackConn(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = false
+		end
+	end))
+
+	-- Tab Navigation
+	local tabBtns = {}
+	local pages = {}
+	local tabNames = { "SHADER", "COLOR", "TARGET", "PARTICLE", "SKY", "PRESET", "OTHER" }
+
+	for i, tName in ipairs(tabNames) do
+		local tb = Instance.new("TextButton")
+		tb.Size = UDim2.fromOffset(42.5, 24)
+		tb.Position = UDim2.fromOffset(12 + (i - 1) * 45.5, 40)
+		tb.BackgroundColor3 = Color3.fromRGB(26, 30, 44)
+		tb.Text = tName
+		tb.TextColor3 = Color3.fromRGB(200, 215, 235)
+		tb.Font = Enum.Font.GothamBold
+		tb.TextSize = 8
+		tb.BorderSizePixel = 0
+		tb.Parent = main
+		Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 6)
+		tabBtns[tName] = tb
+
+		local pg = Instance.new("Frame")
+		pg.Size = UDim2.new(1, -24, 1, -76)
+		pg.Position = UDim2.fromOffset(12, 70)
+		pg.BackgroundTransparency = 1
+		pg.Visible = (tName == state.ActiveTab)
+		pg.Parent = main
+		pages[tName] = pg
+
+		trackConn(tb.MouseButton1Click:Connect(function()
+			state.ActiveTab = tName
+			for k, pFrame in pairs(pages) do pFrame.Visible = (k == tName) end
+			for k, b in pairs(tabBtns) do
+				b.BackgroundColor3 = (k == tName) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(26, 30, 44)
+			end
+		end))
+	end
+
+	local function makeBtn(parent, text, x, y, w, h)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.fromOffset(w, h)
+		b.Position = UDim2.fromOffset(x, y)
+		b.BackgroundColor3 = Color3.fromRGB(34, 38, 54)
+		b.Text = text
+		b.TextColor3 = Color3.fromRGB(255, 255, 255)
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 10
+		b.BorderSizePixel = 0
+		b.Parent = parent
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		return b
+	end
+
+	local function makeLbl(parent, text, x, y, w, h)
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.fromOffset(w, h)
+		l.Position = UDim2.fromOffset(x, y)
+		l.BackgroundTransparency = 1
+		l.Text = text
+		l.TextColor3 = Color3.fromRGB(165, 185, 210)
+		l.Font = Enum.Font.GothamSemibold
+		l.TextSize = 10
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Parent = parent
+		return l
+	end
+
+	local sliderSetters = {}
+	local function makeSlider(id, parent, x, y, w, initialRatio, gradientSeq, onChanged)
+		local track = Instance.new("TextButton")
+		track.Size = UDim2.fromOffset(w, 12)
+		track.Position = UDim2.fromOffset(x, y)
+		track.BackgroundColor3 = Color3.fromRGB(28, 33, 48)
+		track.Text = ""
+		track.AutoButtonColor = false
+		track.BorderSizePixel = 0
+		track.Parent = parent
+		Instance.new("UICorner", track).CornerRadius = UDim.new(0, 6)
+
+		if gradientSeq then
+			track.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			local grad = Instance.new("UIGradient")
+			grad.Color = gradientSeq
+			grad.Parent = track
+		end
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(math.clamp(initialRatio, 0, 1), 0, 1, 0)
+		fill.BackgroundColor3 = Color3.fromRGB(0, 165, 215)
+		fill.BackgroundTransparency = gradientSeq and 0.65 or 0
+		fill.BorderSizePixel = 0
+		fill.Parent = track
+		Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 6)
+
+		local knob = Instance.new("Frame")
+		knob.Size = UDim2.fromOffset(12, 16)
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.Position = UDim2.new(math.clamp(initialRatio, 0, 1), 0, 0.5, 0)
+		knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		knob.BorderSizePixel = 0
+		knob.Parent = track
+		Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+		local knobStroke = Instance.new("UIStroke")
+		knobStroke.Color = Color3.fromRGB(0, 180, 235)
+		knobStroke.Thickness = 1.5
+		knobStroke.Parent = knob
+
+		local sliding = false
+
+		local function setVisualRatio(r)
+			local clamped = math.clamp(r, 0, 1)
+			fill.Size = UDim2.new(clamped, 0, 1, 0)
+			knob.Position = UDim2.new(clamped, 0, 0.5, 0)
+		end
+
+		local function updateFromMouseX(mouseX)
+			local absPos = track.AbsolutePosition.X
+			local absSize = track.AbsoluteSize.X
+			if absSize <= 0 then return end
+			local ratio = math.clamp((mouseX - absPos) / absSize, 0, 1)
+			setVisualRatio(ratio)
+			onChanged(ratio)
+		end
+
+		trackConn(track.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				sliding = true
+				updateFromMouseX(input.Position.X)
+			end
+		end))
+
+		trackConn(UserInputService.InputChanged:Connect(function(input)
+			if sliding and input.UserInputType == Enum.UserInputType.MouseMovement then
+				updateFromMouseX(input.Position.X)
+			end
+		end))
+
+		trackConn(UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				sliding = false
+			end
+		end))
+
+		if id then sliderSetters[id] = setVisualRatio end
+		return setVisualRatio
+	end
+
+	local function valToRatio(val, minV, maxV)
+		return math.clamp((val - minV) / (maxV - minV), 0, 1)
+	end
+
+	local function ratioToVal(ratio, minV, maxV)
+		local raw = minV + ratio * (maxV - minV)
+		return math.floor(raw * 100 + 0.5) / 100
+	end
+
+	local PAGE_W = 316
+	local uiRefs = {}
+
+	-- ================= PAGE 1: SHADER =================
+	do
+		local pShader = pages["SHADER"]
+		uiRefs.toggleBtn = makeBtn(pShader, "MASTER SHADER: OFF", 0, 2, PAGE_W, 28)
+		uiRefs.toggleBtn.TextSize = 11
+		uiRefs.ssrBtn = makeBtn(pShader, "SSR SPECULAR: ON", 0, 35, 155, 25)
+		uiRefs.hdrBtn = makeBtn(pShader, "HDR: ON", 161, 35, 155, 25)
+		uiRefs.bloomBtn = makeBtn(pShader, "BLOOM: OFF", 0, 65, 155, 25)
+		uiRefs.groundGlossBtn = makeBtn(pShader, "SSR GLOSSY: ON", 161, 65, 155, 25)
+
+		makeLbl(pShader, "Mode SSR Reflection:", 0, 96, PAGE_W, 14)
+		uiRefs.ssrModeBtns = {}
+		local ssrModeList = {
+			{ id = "GLOSS",    label = "GLOSS" },
+			{ id = "MIRROR",   label = "MIRROR" },
+			{ id = "FRESNEL",  label = "FRESNEL" },
+			{ id = "REALTIME", label = "REALTIME" }
+		}
+		for i, mInfo in ipairs(ssrModeList) do
+			local mb = makeBtn(pShader, mInfo.label, (i - 1) * 80, 112, 76, 24)
+			mb.TextSize = 9
+			uiRefs.ssrModeBtns[mInfo.id] = mb
+			trackConn(mb.MouseButton1Click:Connect(function()
+				state.SSRMode = mInfo.id
+				if state.SSRMode ~= "REALTIME" then destroyRealtimeReflections() end
+				if state.Enabled then
+					applyLightingValues()
+					if state.GroundGloss then refreshGroundGlossLevels() end
+				end
+				for id, btn in pairs(uiRefs.ssrModeBtns) do
+					btn.BackgroundColor3 = (id == state.SSRMode) and Color3.fromRGB(0, 155, 185) or Color3.fromRGB(34, 38, 54)
+				end
+			end))
+		end
+
+		uiRefs.glossSliderLbl = makeLbl(pShader, string.format("Intensitas Gloss Tanah: %.2f", state.GlossReflect), 0, 143, PAGE_W, 14)
+		makeSlider("GlossReflect", pShader, 0, 159, PAGE_W, state.GlossReflect, nil, function(ratio)
+			state.GlossReflect = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.glossSliderLbl.Text = string.format("Intensitas Gloss Tanah: %.2f", state.GlossReflect)
+			if state.Enabled and state.GroundGloss then refreshGroundGlossLevels() end
+		end)
+
+		local glassGrad = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 28, 36)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(125, 135, 150)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(245, 248, 255))
+		})
+		uiRefs.glassSliderLbl = makeLbl(pShader, string.format("Warna Kaca (Gelap - Terang): %d%%", math.floor(state.GlassBrightness * 100 + 0.5)), 0, 179, PAGE_W, 14)
+		makeSlider("GlassBrightness", pShader, 0, 195, PAGE_W, state.GlassBrightness, glassGrad, function(ratio)
+			state.GlassBrightness = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.glassSliderLbl.Text = string.format("Warna Kaca (Gelap - Terang): %d%%", math.floor(state.GlassBrightness * 100 + 0.5))
+			if state.Enabled and state.GroundGloss then refreshGroundGlossLevels() end
+		end)
+
+		uiRefs.glassTintBtns = {}
+		local tintList = {
+			{ id = "ASLI",   label = "KACA ASLI" },
+			{ id = "GELAP",  label = "GELAP" },
+			{ id = "BIRU",   label = "BIRU" },
+			{ id = "HANGAT", label = "HANGAT" }
+		}
+		for i, tInfo in ipairs(tintList) do
+			local tb = makeBtn(pShader, tInfo.label, (i - 1) * 80, 215, 76, 24)
+			uiRefs.glassTintBtns[tInfo.id] = tb
+			trackConn(tb.MouseButton1Click:Connect(function()
+				state.GlassTint = tInfo.id
+				if state.Enabled and state.GroundGloss then refreshGroundGlossLevels() end
+				for id, btn in pairs(uiRefs.glassTintBtns) do
+					btn.BackgroundColor3 = (id == state.GlassTint) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+				end
+			end))
+		end
+
+		uiRefs.lockBtn = makeBtn(pShader, "LOCK LIGHTING: ON", 0, 248, PAGE_W, 26)
+		makeLbl(pShader, "Atur Exposure, Contrast, Shadow & Sharpen di tab [COLOR].", 0, 281, PAGE_W, 16)
+		makeLbl(pShader, "Tekan [F8] Hide/Show UI | Set Grafis Bar 8+.", 0, 299, PAGE_W, 16)
+	end
+
+	-- ================= PAGE 2: COLOR =================
+	do
+		local pColor = pages["COLOR"]
+
+		uiRefs.exposureLbl = makeLbl(pColor, string.format("Exposure: %+.2f", state.Exposure), 0, 0, PAGE_W, 13)
+		makeSlider("Exposure", pColor, 0, 14, PAGE_W, valToRatio(state.Exposure, -1.50, 1.50), nil, function(ratio)
+			state.Exposure = ratioToVal(ratio, -1.50, 1.50)
+			uiRefs.exposureLbl.Text = string.format("Exposure: %+.2f", state.Exposure)
+			updateColorGradingEffects()
+		end)
+
+		uiRefs.contrastLbl = makeLbl(pColor, string.format("Contrast: %+.2f", state.Contrast), 0, 36, PAGE_W, 13)
+		makeSlider("Contrast", pColor, 0, 50, PAGE_W, valToRatio(state.Contrast, -0.50, 1.00), nil, function(ratio)
+			state.Contrast = ratioToVal(ratio, -0.50, 1.00)
+			uiRefs.contrastLbl.Text = string.format("Contrast: %+.2f", state.Contrast)
+			updateColorGradingEffects()
+		end)
+
+		uiRefs.highlightLbl = makeLbl(pColor, string.format("Highlight: %+.2f", state.Highlight), 0, 72, PAGE_W, 13)
+		makeSlider("Highlight", pColor, 0, 86, PAGE_W, valToRatio(state.Highlight, -1.00, 1.00), nil, function(ratio)
+			state.Highlight = ratioToVal(ratio, -1.00, 1.00)
+			uiRefs.highlightLbl.Text = string.format("Highlight: %+.2f", state.Highlight)
+			updateColorGradingEffects()
+		end)
+
+		uiRefs.shadowLbl = makeLbl(pColor, string.format("Shadow: %+.2f", state.Shadow), 0, 108, PAGE_W, 13)
+		makeSlider("Shadow", pColor, 0, 122, PAGE_W, valToRatio(state.Shadow, -1.00, 1.00), nil, function(ratio)
+			state.Shadow = ratioToVal(ratio, -1.00, 1.00)
+			uiRefs.shadowLbl.Text = string.format("Shadow: %+.2f", state.Shadow)
+			updateColorGradingEffects()
+		end)
+
+		uiRefs.saturationLbl = makeLbl(pColor, string.format("Saturation: %+.2f", state.Saturation), 0, 144, PAGE_W, 13)
+		makeSlider("Saturation", pColor, 0, 158, PAGE_W, valToRatio(state.Saturation, -1.00, 1.00), nil, function(ratio)
+			state.Saturation = ratioToVal(ratio, -1.00, 1.00)
+			uiRefs.saturationLbl.Text = string.format("Saturation: %+.2f", state.Saturation)
+			updateColorGradingEffects()
+		end)
+
+		local tempGrad = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(95, 175, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(240, 242, 248)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 175, 75))
+		})
+		uiRefs.tempLbl = makeLbl(pColor, string.format("Temperatur: %+d", math.floor(state.Temperature * 100 + 0.5)), 0, 180, PAGE_W, 13)
+		makeSlider("Temperature", pColor, 0, 194, PAGE_W, valToRatio(state.Temperature, -1.00, 1.00), tempGrad, function(ratio)
+			state.Temperature = ratioToVal(ratio, -1.00, 1.00)
+			uiRefs.tempLbl.Text = string.format("Temperatur: %+d", math.floor(state.Temperature * 100 + 0.5))
+			updateColorGradingEffects()
+		end)
+
+		uiRefs.sharpenLbl = makeLbl(pColor, string.format("Sharpen / Pertajam: %d%%", math.floor(state.Sharpen * 100 + 0.5)), 0, 216, PAGE_W, 13)
+		makeSlider("Sharpen", pColor, 0, 230, PAGE_W, valToRatio(state.Sharpen, 0.00, 1.00), nil, function(ratio)
+			state.Sharpen = ratioToVal(ratio, 0.00, 1.00)
+			uiRefs.sharpenLbl.Text = string.format("Sharpen / Pertajam: %d%%", math.floor(state.Sharpen * 100 + 0.5))
+			updateColorGradingEffects()
+		end)
+
+		makeLbl(pColor, "Preset Warna Cepat:", 0, 250, PAGE_W, 13)
+		uiRefs.colorBtns = {}
+		local colorList = {
+			{ id = "WARM", label = "WARM" },
+			{ id = "COOL", label = "COOL" },
+			{ id = "VIBRANT", label = "VIBRANT" },
+			{ id = "NATURAL", label = "NATURAL" }
+		}
+		for i, cInfo in ipairs(colorList) do
+			local cb = makeBtn(pColor, cInfo.label, (i - 1) * 80, 265, 76, 22)
+			uiRefs.colorBtns[cInfo.id] = cb
+			trackConn(cb.MouseButton1Click:Connect(function()
+				state.ColorPreset = cInfo.id
+				local p = colorPresets[cInfo.id]
+				if p then
+					state.Exposure = p.Exposure
+					state.Contrast = p.Contrast
+					state.Highlight = p.Highlight
+					state.Shadow = p.Shadow
+					state.Saturation = p.Saturation
+					state.Temperature = p.Temperature
+					state.Sharpen = p.Sharpen
+				end
+				if state.Enabled then rebuildShader() end
+				syncUI()
+			end))
+		end
+
+		uiRefs.resetColorBtn = makeBtn(pColor, "RESET COLOR KE NETRAL (0)", 0, 293, PAGE_W, 23)
+		trackConn(uiRefs.resetColorBtn.MouseButton1Click:Connect(function()
+			state.Exposure = 0.00
+			state.Contrast = 0.00
+			state.Highlight = 0.00
+			state.Shadow = 0.00
+			state.Saturation = 0.00
+			state.Temperature = 0.00
+			state.Sharpen = 0.00
+			updateColorGradingEffects()
+			syncUI()
+		end))
+	end
+
+	-- ================= PAGE 3: TARGET =================
+	do
+		local pTarget = pages["TARGET"]
+		makeLbl(pTarget, "Glossy Plastic Avatar (Saya & Orang Lain):", 0, 0, PAGE_W, 14)
+		uiRefs.myAvatarBtn = makeBtn(pTarget, "AVATAR SAYA: ON", 0, 16, 155, 25)
+		uiRefs.otherAvatarBtn = makeBtn(pTarget, "AVATAR LAIN: ON", 161, 16, 155, 25)
+
+		uiRefs.avatarGlossLbl = makeLbl(pTarget, string.format("Gloss Plastic Avatar: %.2f", state.AvatarGloss), 0, 45, PAGE_W, 14)
+		makeSlider("AvatarGloss", pTarget, 0, 61, PAGE_W, state.AvatarGloss, nil, function(ratio)
+			state.AvatarGloss = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.avatarGlossLbl.Text = string.format("Gloss Plastic Avatar: %.2f", state.AvatarGloss)
+			if state.Enabled then refreshAvatarGlossIntensity() end
+		end)
+
+		makeLbl(pTarget, "Pilih Objek / Texture Langsung di Map:", 0, 81, PAGE_W, 14)
+		uiRefs.pickerBtn = makeBtn(pTarget, "KLIK OBJEK DI MAP: OFF", 0, 97, PAGE_W, 24)
+		uiRefs.sameTexBtn = makeBtn(pTarget, "SAMAKAN TEXTURE OBJEK TERAKHIR", 0, 125, 220, 23)
+		uiRefs.resetPickBtn = makeBtn(pTarget, "RESET (0)", 224, 125, 92, 23)
+
+		uiRefs.pickerStatusLbl = makeLbl(pTarget, "Status: Aktifkan tombol di atas lalu klik tanah/objek.", 0, 151, PAGE_W, 14)
+
+		makeLbl(pTarget, "Toggle Otomatis Kategori Objek & Tanah:", 0, 169, PAGE_W, 14)
+		uiRefs.tFlatBtn = makeBtn(pTarget, "TANAH & LANTAI DATAR: ON", 0, 185, PAGE_W, 24)
+		uiRefs.tSlopeBtn = makeBtn(pTarget, "TANAH MIRING & MESH: ON", 0, 213, PAGE_W, 24)
+		uiRefs.tTileBtn = makeBtn(pTarget, "JALAN & UBIN KECIL: ON", 0, 241, PAGE_W, 24)
+		uiRefs.tBuildBtn = makeBtn(pTarget, "BANGUNAN & DINDING: OFF", 0, 269, PAGE_W, 24)
+		uiRefs.tPropBtn = makeBtn(pTarget, "PROPERTI & OBJEK LAIN: OFF", 0, 297, PAGE_W, 24)
+	end
+
+	-- ================= PAGE 4: PARTICLE =================
+	do
+		local pParticle = pages["PARTICLE"]
+
+		uiRefs.snowBtn = makeBtn(pParticle, "SNOW (SALJU): OFF", 0, 2, 180, 24)
+		uiRefs.snowFreqLbl = makeLbl(pParticle, string.format("Frekuensi: %d%%", math.floor(state.SnowFreq * 100 + 0.5)), 185, 2, 131, 24)
+		uiRefs.snowFreqLbl.TextXAlignment = Enum.TextXAlignment.Right
+		makeSlider("SnowFreq", pParticle, 0, 30, PAGE_W, state.SnowFreq, nil, function(ratio)
+			state.SnowFreq = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.snowFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.SnowFreq * 100 + 0.5))
+			updateParticleSettings()
+		end)
+
+		uiRefs.rainBtn = makeBtn(pParticle, "RAIN (HUJAN): OFF", 0, 52, 180, 24)
+		uiRefs.rainFreqLbl = makeLbl(pParticle, string.format("Frekuensi: %d%%", math.floor(state.RainFreq * 100 + 0.5)), 185, 52, 131, 24)
+		uiRefs.rainFreqLbl.TextXAlignment = Enum.TextXAlignment.Right
+		makeSlider("RainFreq", pParticle, 0, 80, PAGE_W, state.RainFreq, nil, function(ratio)
+			state.RainFreq = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.rainFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.RainFreq * 100 + 0.5))
+			updateParticleSettings()
+		end)
+
+		uiRefs.autumnBtn = makeBtn(pParticle, "MUSIM GUGUR: OFF", 0, 102, 180, 24)
+		uiRefs.autumnFreqLbl = makeLbl(pParticle, string.format("Frekuensi: %d%%", math.floor(state.AutumnFreq * 100 + 0.5)), 185, 102, 131, 24)
+		uiRefs.autumnFreqLbl.TextXAlignment = Enum.TextXAlignment.Right
+		makeSlider("AutumnFreq", pParticle, 0, 130, PAGE_W, state.AutumnFreq, nil, function(ratio)
+			state.AutumnFreq = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.autumnFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.AutumnFreq * 100 + 0.5))
+			updateParticleSettings()
+		end)
+
+		uiRefs.fireworkBtn = makeBtn(pParticle, "KEMBANG API THN BARU: OFF", 0, 152, 200, 24)
+		uiRefs.fireworkFreqLbl = makeLbl(pParticle, string.format("Frekuensi: %d%%", math.floor(state.FireworkFreq * 100 + 0.5)), 205, 152, 111, 24)
+		uiRefs.fireworkFreqLbl.TextXAlignment = Enum.TextXAlignment.Right
+		makeSlider("FireworkFreq", pParticle, 0, 180, PAGE_W, state.FireworkFreq, nil, function(ratio)
+			state.FireworkFreq = math.floor(ratio * 100 + 0.5) / 100
+			uiRefs.fireworkFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.FireworkFreq * 100 + 0.5))
+			updateParticleSettings()
+		end)
+
+		uiRefs.clearParticlesBtn = makeBtn(pParticle, "MATIKAN SEMUA PARTICLE", 0, 206, PAGE_W, 26)
+		makeLbl(pParticle, "Setiap particle dapat digabung & diatur frekuensinya (0%-100%).", 0, 238, PAGE_W, 28)
+	end
+
+	-- ================= PAGE 5: SKY & JAM =================
+	do
+		local pSky = pages["SKY"]
+		makeLbl(pSky, "Pilihan Skybox:", 0, 2, PAGE_W, 16)
+		uiRefs.skyBtns = {}
+		local skyList = {
+			{ id = "SUNSET", label = "SUNSET" },
+			{ id = "CLEAR", label = "CLEAR" },
+			{ id = "NIGHT", label = "NIGHT" },
+			{ id = "MAP", label = "MAP ASLI" }
+		}
+		for i, sInfo in ipairs(skyList) do
+			local sb = makeBtn(pSky, sInfo.label, (i - 1) * 80, 22, 76, 28)
+			uiRefs.skyBtns[sInfo.id] = sb
+			trackConn(sb.MouseButton1Click:Connect(function()
+				state.SkyPreset = sInfo.id
+				if state.Enabled then rebuildShader() end
+				for id, btn in pairs(uiRefs.skyBtns) do
+					btn.BackgroundColor3 = (id == state.SkyPreset) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+				end
+			end))
+		end
+
+		uiRefs.clockLbl = makeLbl(pSky, "Pilihan Jam (ClockTime): 16.5", 0, 60, PAGE_W, 16)
+		local timePresets = {
+			{ t = 6.2, label = "06:00" },
+			{ t = 12.0, label = "12:00" },
+			{ t = 16.5, label = "16:30" },
+			{ t = 19.5, label = "19:30" },
+			{ t = 0.0, label = "00:00" }
+		}
+		uiRefs.timeBtns = {}
+		for i, tInfo in ipairs(timePresets) do
+			local tb = makeBtn(pSky, tInfo.label, (i - 1) * 64, 80, 60, 28)
+			uiRefs.timeBtns[tInfo.t] = tb
+			trackConn(tb.MouseButton1Click:Connect(function()
+				state.ClockTime = tInfo.t
+				uiRefs.clockLbl.Text = "Pilihan Jam (ClockTime): " .. tostring(state.ClockTime)
+				if state.Enabled then applyLightingValues() end
+				for val, btn in pairs(uiRefs.timeBtns) do
+					btn.BackgroundColor3 = (val == state.ClockTime) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+				end
+			end))
+		end
+
+		local minusHourBtn = makeBtn(pSky, "- 1 JAM", 0, 118, 155, 28)
+		local plusHourBtn = makeBtn(pSky, "+ 1 JAM", 161, 118, 155, 28)
+
+		trackConn(minusHourBtn.MouseButton1Click:Connect(function()
+			state.ClockTime = (state.ClockTime - 1) % 24
+			uiRefs.clockLbl.Text = string.format("Pilihan Jam (ClockTime): %.1f", state.ClockTime)
+			if state.Enabled then applyLightingValues() end
+		end))
+
+		trackConn(plusHourBtn.MouseButton1Click:Connect(function()
+			state.ClockTime = (state.ClockTime + 1) % 24
+			uiRefs.clockLbl.Text = string.format("Pilihan Jam (ClockTime): %.1f", state.ClockTime)
+			if state.Enabled then applyLightingValues() end
+		end))
+	end
+
+	-- ================= PAGE 6: PRESET =================
+	do
+		local pPreset = pages["PRESET"]
+		makeLbl(pPreset, "Pilih Slot Preset Tersimpan:", 0, 2, PAGE_W, 15)
+		uiRefs.slotBtns = {}
+		for sIdx = 1, 3 do
+			local sb = makeBtn(pPreset, "SLOT " .. sIdx, (sIdx - 1) * 107, 20, 102, 28)
+			uiRefs.slotBtns[sIdx] = sb
+			trackConn(sb.MouseButton1Click:Connect(function()
+				presetStore.ActiveSlot = sIdx
+				writePresetStoreToDisk()
+				syncUI()
+			end))
+		end
+
+		uiRefs.savePresetBtn = makeBtn(pPreset, "SIMPAN PRESET KE SLOT INI (SAVE)", 0, 56, PAGE_W, 32)
+		uiRefs.savePresetBtn.TextSize = 11
+		uiRefs.loadPresetBtn = makeBtn(pPreset, "MUAT PRESET DARI SLOT INI (LOAD)", 0, 94, PAGE_W, 30)
+		uiRefs.autoLoadBtn = makeBtn(pPreset, "AUTO-LOAD SAAT EXECUTE: ON", 0, 130, PAGE_W, 28)
+		uiRefs.resetDefaultBtn = makeBtn(pPreset, "RESET PENGATURAN KE DEFAULT", 0, 164, PAGE_W, 26)
+
+		uiRefs.presetStatusLbl = makeLbl(
+			pPreset,
+			autoLoadedOnStart
+				and string.format("Status: Auto-Load Slot %d berhasil diterapkan!", presetStore.ActiveSlot)
+				or "Status: Klik SIMPAN PRESET agar tidak setting ulang saat execute.",
+			0, 198, PAGE_W, 34
+		)
+		uiRefs.presetStatusLbl.TextWrapped = true
+
+		makeLbl(pPreset, "Catatan: Tersimpan otomatis di folder workspace Solara.", 0, 238, PAGE_W, 26)
+	end
+
+	-- ================= PAGE 7: OTHER =================
+	do
+		local pOther = pages["OTHER"]
+		uiRefs.freeCamBtn = makeBtn(pOther, "FREECAM VIEWER (ATAS): OFF", 0, 4, PAGE_W, 34)
+		uiRefs.topViewBtn = makeBtn(pOther, "ARAHKAN KAMERA KE ATAS (+65 STUD)", 0, 46, PAGE_W, 30)
+
+		local speedCamLbl = makeLbl(pOther, "Kecepatan Kamera: 50", 0, 84, PAGE_W, 16)
+		local slowCamBtn = makeBtn(pOther, "LAMBAT (20)", 0, 104, 102, 28)
+		local normCamBtn = makeBtn(pOther, "NORMAL (50)", 107, 104, 102, 28)
+		local fastCamBtn = makeBtn(pOther, "CEPAT (115)", 214, 104, 102, 28)
+
+		makeLbl(pOther, "WASD gerak | Space naik | Ctrl turun | Klik Kanan putar.", 0, 142, PAGE_W, 30)
+
+		trackConn(slowCamBtn.MouseButton1Click:Connect(function()
+			state.CamSpeed = 20
+			speedCamLbl.Text = "Kecepatan Kamera: 20"
+		end))
+		trackConn(normCamBtn.MouseButton1Click:Connect(function()
+			state.CamSpeed = 50
+			speedCamLbl.Text = "Kecepatan Kamera: 50"
+		end))
+		trackConn(fastCamBtn.MouseButton1Click:Connect(function()
+			state.CamSpeed = 115
+			speedCamLbl.Text = "Kecepatan Kamera: 115"
+		end))
+	end
+
+	-- ================= SINKRONISASI & EVENT TOMBOL =================
+	local function getManualCount()
+		local c = 0
+		for k, _ in pairs(manualInclude) do if k and k.Parent then c = c + 1 end end
+		for k, _ in pairs(manualExclude) do if k and k.Parent then c = c + 1 end end
+		return c
+	end
+
+	function syncUI()
+		uiRefs.toggleBtn.Text = "MASTER SHADER: " .. (state.Enabled and "ON" or "OFF")
+		uiRefs.toggleBtn.BackgroundColor3 = state.Enabled and Color3.fromRGB(0, 175, 125) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.ssrBtn.Text = "SSR SPECULAR: " .. (state.SSR and "ON" or "OFF")
+		uiRefs.ssrBtn.BackgroundColor3 = state.SSR and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.hdrBtn.Text = "HDR: " .. (state.HDR and "ON" or "OFF")
+		uiRefs.hdrBtn.BackgroundColor3 = state.HDR and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.bloomBtn.Text = "BLOOM: " .. (state.Bloom and "ON" or "OFF")
+		uiRefs.bloomBtn.BackgroundColor3 = state.Bloom and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.groundGlossBtn.Text = "SSR GLOSSY: " .. (state.GroundGloss and "ON" or "OFF")
+		uiRefs.groundGlossBtn.BackgroundColor3 = state.GroundGloss and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.lockBtn.Text = "LOCK LIGHTING: " .. (state.LockLighting and "ON" or "OFF")
+		uiRefs.lockBtn.BackgroundColor3 = state.LockLighting and Color3.fromRGB(0, 140, 110) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.glossSliderLbl.Text = string.format("Intensitas Gloss Tanah: %.2f", state.GlossReflect)
+		if sliderSetters["GlossReflect"] then sliderSetters["GlossReflect"](state.GlossReflect) end
+
+		uiRefs.glassSliderLbl.Text = string.format("Warna Kaca (Gelap - Terang): %d%%", math.floor(state.GlassBrightness * 100 + 0.5))
+		if sliderSetters["GlassBrightness"] then sliderSetters["GlassBrightness"](state.GlassBrightness) end
+
+		uiRefs.exposureLbl.Text = string.format("Exposure: %+.2f", state.Exposure)
+		if sliderSetters["Exposure"] then sliderSetters["Exposure"](valToRatio(state.Exposure, -1.50, 1.50)) end
+
+		uiRefs.contrastLbl.Text = string.format("Contrast: %+.2f", state.Contrast)
+		if sliderSetters["Contrast"] then sliderSetters["Contrast"](valToRatio(state.Contrast, -0.50, 1.00)) end
+
+		uiRefs.highlightLbl.Text = string.format("Highlight: %+.2f", state.Highlight)
+		if sliderSetters["Highlight"] then sliderSetters["Highlight"](valToRatio(state.Highlight, -1.00, 1.00)) end
+
+		uiRefs.shadowLbl.Text = string.format("Shadow: %+.2f", state.Shadow)
+		if sliderSetters["Shadow"] then sliderSetters["Shadow"](valToRatio(state.Shadow, -1.00, 1.00)) end
+
+		uiRefs.saturationLbl.Text = string.format("Saturation: %+.2f", state.Saturation)
+		if sliderSetters["Saturation"] then sliderSetters["Saturation"](valToRatio(state.Saturation, -1.00, 1.00)) end
+
+		uiRefs.tempLbl.Text = string.format("Temperatur: %+d", math.floor(state.Temperature * 100 + 0.5))
+		if sliderSetters["Temperature"] then sliderSetters["Temperature"](valToRatio(state.Temperature, -1.00, 1.00)) end
+
+		uiRefs.sharpenLbl.Text = string.format("Sharpen / Pertajam: %d%%", math.floor(state.Sharpen * 100 + 0.5))
+		if sliderSetters["Sharpen"] then sliderSetters["Sharpen"](valToRatio(state.Sharpen, 0.00, 1.00)) end
+
+		uiRefs.avatarGlossLbl.Text = string.format("Gloss Plastic Avatar: %.2f", state.AvatarGloss)
+		if sliderSetters["AvatarGloss"] then sliderSetters["AvatarGloss"](state.AvatarGloss) end
+
+		uiRefs.myAvatarBtn.Text = "AVATAR SAYA: " .. (state.AvatarMyGloss and "ON" or "OFF")
+		uiRefs.myAvatarBtn.BackgroundColor3 = state.AvatarMyGloss and Color3.fromRGB(0, 155, 145) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.otherAvatarBtn.Text = "AVATAR LAIN: " .. (state.AvatarOtherGloss and "ON" or "OFF")
+		uiRefs.otherAvatarBtn.BackgroundColor3 = state.AvatarOtherGloss and Color3.fromRGB(0, 155, 145) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.pickerBtn.Text = "KLIK OBJEK DI MAP: " .. (state.PickerMode and "ON (KLIK TANAH/OBJEK)" or "OFF")
+		uiRefs.pickerBtn.BackgroundColor3 = state.PickerMode and Color3.fromRGB(0, 175, 125) or Color3.fromRGB(34, 38, 54)
+		uiRefs.resetPickBtn.Text = string.format("RESET (%d)", getManualCount())
+
+		uiRefs.tFlatBtn.Text = "TANAH & LANTAI DATAR: " .. (state.TargetFlatGround and "ON" or "OFF")
+		uiRefs.tFlatBtn.BackgroundColor3 = state.TargetFlatGround and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.tSlopeBtn.Text = "TANAH MIRING & MESH: " .. (state.TargetSlopes and "ON" or "OFF")
+		uiRefs.tSlopeBtn.BackgroundColor3 = state.TargetSlopes and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.tTileBtn.Text = "JALAN & UBIN KECIL: " .. (state.TargetSmallTiles and "ON" or "OFF")
+		uiRefs.tTileBtn.BackgroundColor3 = state.TargetSmallTiles and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.tBuildBtn.Text = "BANGUNAN & DINDING: " .. (state.TargetBuildings and "ON" or "OFF")
+		uiRefs.tBuildBtn.BackgroundColor3 = state.TargetBuildings and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.tPropBtn.Text = "PROPERTI & OBJEK LAIN: " .. (state.TargetProps and "ON" or "OFF")
+		uiRefs.tPropBtn.BackgroundColor3 = state.TargetProps and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.snowBtn.Text = "SNOW (SALJU): " .. (state.SnowEnabled and "ON" or "OFF")
+		uiRefs.snowBtn.BackgroundColor3 = state.SnowEnabled and Color3.fromRGB(0, 155, 195) or Color3.fromRGB(34, 38, 54)
+		uiRefs.snowFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.SnowFreq * 100 + 0.5))
+		if sliderSetters["SnowFreq"] then sliderSetters["SnowFreq"](state.SnowFreq) end
+
+		uiRefs.rainBtn.Text = "RAIN (HUJAN): " .. (state.RainEnabled and "ON" or "OFF")
+		uiRefs.rainBtn.BackgroundColor3 = state.RainEnabled and Color3.fromRGB(0, 155, 195) or Color3.fromRGB(34, 38, 54)
+		uiRefs.rainFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.RainFreq * 100 + 0.5))
+		if sliderSetters["RainFreq"] then sliderSetters["RainFreq"](state.RainFreq) end
+
+		uiRefs.autumnBtn.Text = "MUSIM GUGUR: " .. (state.AutumnEnabled and "ON" or "OFF")
+		uiRefs.autumnBtn.BackgroundColor3 = state.AutumnEnabled and Color3.fromRGB(205, 110, 30) or Color3.fromRGB(34, 38, 54)
+		uiRefs.autumnFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.AutumnFreq * 100 + 0.5))
+		if sliderSetters["AutumnFreq"] then sliderSetters["AutumnFreq"](state.AutumnFreq) end
+
+		uiRefs.fireworkBtn.Text = "KEMBANG API THN BARU: " .. (state.FireworkEnabled and "ON" or "OFF")
+		uiRefs.fireworkBtn.BackgroundColor3 = state.FireworkEnabled and Color3.fromRGB(0, 145, 225) or Color3.fromRGB(34, 38, 54)
+		uiRefs.fireworkFreqLbl.Text = string.format("Frekuensi: %d%%", math.floor(state.FireworkFreq * 100 + 0.5))
+		if sliderSetters["FireworkFreq"] then sliderSetters["FireworkFreq"](state.FireworkFreq) end
+
+		uiRefs.clockLbl.Text = string.format("Pilihan Jam (ClockTime): %.1f", state.ClockTime)
+
+		for sIdx, btn in pairs(uiRefs.slotBtns) do
+			local hasData = (presetStore.Slots[tostring(sIdx)] ~= nil)
+			btn.Text = string.format("SLOT %d%s", sIdx, hasData and " *" or "")
+			btn.BackgroundColor3 = (sIdx == presetStore.ActiveSlot) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+		end
+		uiRefs.savePresetBtn.BackgroundColor3 = Color3.fromRGB(0, 165, 115)
+		uiRefs.autoLoadBtn.Text = "AUTO-LOAD SAAT EXECUTE: " .. (presetStore.AutoLoad and "ON" or "OFF")
+		uiRefs.autoLoadBtn.BackgroundColor3 = presetStore.AutoLoad and Color3.fromRGB(0, 140, 170) or Color3.fromRGB(34, 38, 54)
+
+		uiRefs.freeCamBtn.Text = "FREECAM VIEWER (ATAS): " .. (state.FreeCam and "ON" or "OFF")
+		uiRefs.freeCamBtn.BackgroundColor3 = state.FreeCam and Color3.fromRGB(0, 175, 125) or Color3.fromRGB(34, 38, 54)
+
+		for k, b in pairs(tabBtns) do
+			b.BackgroundColor3 = (k == state.ActiveTab) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(26, 30, 44)
+		end
+		for id, btn in pairs(uiRefs.ssrModeBtns) do
+			btn.BackgroundColor3 = (id == state.SSRMode) and Color3.fromRGB(0, 155, 185) or Color3.fromRGB(34, 38, 54)
+		end
+		for id, btn in pairs(uiRefs.glassTintBtns) do
+			btn.BackgroundColor3 = (id == state.GlassTint) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+		end
+		for id, btn in pairs(uiRefs.colorBtns) do
+			btn.BackgroundColor3 = (id == state.ColorPreset) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+		end
+		for id, btn in pairs(uiRefs.skyBtns) do
+			btn.BackgroundColor3 = (id == state.SkyPreset) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+		end
+		for val, btn in pairs(uiRefs.timeBtns) do
+			btn.BackgroundColor3 = (val == state.ClockTime) and Color3.fromRGB(0, 145, 195) or Color3.fromRGB(34, 38, 54)
+		end
+	end
+
+	trackConn(minBtn.MouseButton1Click:Connect(function()
+		state.Minimized = not state.Minimized
+		minBtn.Text = state.Minimized and "+" or "-"
+		main.Size = state.Minimized and UDim2.fromOffset(FULL_W, 34) or UDim2.fromOffset(FULL_W, FULL_H)
+	end))
+
+	trackConn(uiRefs.toggleBtn.MouseButton1Click:Connect(function()
+		state.Enabled = not state.Enabled
+		if state.Enabled then rebuildShader() else restoreOriginalEffects() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.ssrBtn.MouseButton1Click:Connect(function()
+		state.SSR = not state.SSR
+		if state.Enabled then applyLightingValues() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.hdrBtn.MouseButton1Click:Connect(function()
+		state.HDR = not state.HDR
+		if state.Enabled then rebuildShader() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.bloomBtn.MouseButton1Click:Connect(function()
+		state.Bloom = not state.Bloom
+		if state.Enabled then rebuildShader() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.groundGlossBtn.MouseButton1Click:Connect(function()
+		state.GroundGloss = not state.GroundGloss
+		if state.Enabled then
+			applyLightingValues()
+			rescanWorkspaceTargets()
+		end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.lockBtn.MouseButton1Click:Connect(function()
+		state.LockLighting = not state.LockLighting
+		syncUI()
+	end))
+
+	trackConn(uiRefs.myAvatarBtn.MouseButton1Click:Connect(function()
+		state.AvatarMyGloss = not state.AvatarMyGloss
+		if state.Enabled then
+			applyLightingValues()
+			updatePlayerAvatar(localPlayer)
+		end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.otherAvatarBtn.MouseButton1Click:Connect(function()
+		state.AvatarOtherGloss = not state.AvatarOtherGloss
+		if state.Enabled then
+			applyLightingValues()
+			refreshAllAvatars()
+		end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.pickerBtn.MouseButton1Click:Connect(function()
+		state.PickerMode = not state.PickerMode
+		if not state.PickerMode and hoverBox then hoverBox.Adornee = nil end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.sameTexBtn.MouseButton1Click:Connect(function()
+		if not lastPickedPart or not lastPickedPart.Parent then
+			uiRefs.pickerStatusLbl.Text = "Status: Klik dulu 1 objek di map sebelum samakan!"
+			return
+		end
+		local total = applySameSignatureAsLastPicked()
+		uiRefs.pickerStatusLbl.Text = string.format("Status: %d objek ber-texture sama diperbarui.", total)
+		syncUI()
+	end))
+
+	trackConn(uiRefs.resetPickBtn.MouseButton1Click:Connect(function()
+		manualInclude = {}
+		manualExclude = {}
+		lastPickedPart = nil
+		uiRefs.pickerStatusLbl.Text = "Status: Semua pilihan manual di-reset."
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.tFlatBtn.MouseButton1Click:Connect(function()
+		state.TargetFlatGround = not state.TargetFlatGround
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.tSlopeBtn.MouseButton1Click:Connect(function()
+		state.TargetSlopes = not state.TargetSlopes
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.tTileBtn.MouseButton1Click:Connect(function()
+		state.TargetSmallTiles = not state.TargetSmallTiles
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.tBuildBtn.MouseButton1Click:Connect(function()
+		state.TargetBuildings = not state.TargetBuildings
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.tPropBtn.MouseButton1Click:Connect(function()
+		state.TargetProps = not state.TargetProps
+		if state.Enabled and state.GroundGloss then rescanWorkspaceTargets() end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.snowBtn.MouseButton1Click:Connect(function()
+		state.SnowEnabled = not state.SnowEnabled
+		updateParticleSettings()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.rainBtn.MouseButton1Click:Connect(function()
+		state.RainEnabled = not state.RainEnabled
+		updateParticleSettings()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.autumnBtn.MouseButton1Click:Connect(function()
+		state.AutumnEnabled = not state.AutumnEnabled
+		updateParticleSettings()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.fireworkBtn.MouseButton1Click:Connect(function()
+		state.FireworkEnabled = not state.FireworkEnabled
+		updateParticleSettings()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.clearParticlesBtn.MouseButton1Click:Connect(function()
+		state.SnowEnabled = false
+		state.RainEnabled = false
+		state.AutumnEnabled = false
+		state.FireworkEnabled = false
+		updateParticleSettings()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.savePresetBtn.MouseButton1Click:Connect(function()
+		local ok = saveCurrentToSlot(presetStore.ActiveSlot)
+		uiRefs.presetStatusLbl.Text = ok
+			and string.format("Status: Slot %d tersimpan! Otomatis aktif saat execute.", presetStore.ActiveSlot)
+			or "Status: Gagal menulis file, tersimpan sementara di memori."
+		syncUI()
+	end))
+
+	trackConn(uiRefs.loadPresetBtn.MouseButton1Click:Connect(function()
+		local ok = applySlotDataToState(presetStore.ActiveSlot)
+		if ok then
+			if state.Enabled then rebuildShader() else restoreOriginalEffects() end
+			updateParticleSettings()
+			uiRefs.presetStatusLbl.Text = string.format("Status: Preset Slot %d berhasil dimuat!", presetStore.ActiveSlot)
+		else
+			uiRefs.presetStatusLbl.Text = string.format("Status: Slot %d masih kosong. Simpan dulu!", presetStore.ActiveSlot)
+		end
+		syncUI()
+	end))
+
+	trackConn(uiRefs.autoLoadBtn.MouseButton1Click:Connect(function()
+		presetStore.AutoLoad = not presetStore.AutoLoad
+		writePresetStoreToDisk()
+		syncUI()
+	end))
+
+	trackConn(uiRefs.resetDefaultBtn.MouseButton1Click:Connect(function()
+		for k, v in pairs(defaultConfig) do state[k] = v end
+		restoreOriginalEffects()
+		updateParticleSettings()
+		uiRefs.presetStatusLbl.Text = "Status: Pengaturan dikembalikan ke default."
+		syncUI()
+	end))
+
+	trackConn(uiRefs.freeCamBtn.MouseButton1Click:Connect(function()
+		setFreeCam(not state.FreeCam)
+		syncUI()
+	end))
+
+	trackConn(uiRefs.topViewBtn.MouseButton1Click:Connect(function()
+		if not state.FreeCam then
+			setFreeCam(true)
+			syncUI()
+		end
+		local char = localPlayer.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local basePos = root and root.Position or camPos
+		camPos = basePos + Vector3.new(0, 65, 0)
+		camRot = Vector2.new(-math.rad(75), camRot.Y)
+	end))
+
+	trackConn(closeBtn.MouseButton1Click:Connect(function()
+		if state.Closed then return end
+		state.Closed = true
+		state.Enabled = false
+		state.PickerMode = false
+		if state.FreeCam then setFreeCam(false) end
+		destroyParticles()
+		restoreOriginalEffects()
+		for _, conn in ipairs(connections) do
+			pcall(function() conn:Disconnect() end)
+		end
+		pcall(function() sg:Destroy() end)
+	end))
+
+	-- ================= INPUT CLICK PICKER & HOTKEY F8 =================
+	local function isMouseOverMenu(pos)
+		if not main.Visible then return false end
+		local p = main.AbsolutePosition
+		local s = main.AbsoluteSize
+		return pos.X >= p.X and pos.X <= (p.X + s.X) and pos.Y >= p.Y and pos.Y <= (p.Y + s.Y)
+	end
+
+	local function raycastFromViewportPos(viewportPos)
+		local cam = workspace.CurrentCamera
+		if not cam then return nil end
+		local ray = cam:ViewportPointToRay(viewportPos.X, viewportPos.Y)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local exclude = {}
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then table.insert(exclude, plr.Character) end
+		end
+		if realtimeFolder then table.insert(exclude, realtimeFolder) end
+		params.FilterDescendantsInstances = exclude
+		params.IgnoreWater = true
+
+		local hit = workspace:Raycast(ray.Origin, ray.Direction * 800, params)
+		if hit and hit.Instance and hit.Instance:IsA("BasePart") and not hit.Instance:IsA("Terrain") then
+			return hit.Instance
+		end
+		return nil
+	end
+
+	trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if state.Closed then return end
+
+		if input.UserInputType == Enum.UserInputType.MouseButton1 and state.PickerMode then
+			local mPos = input.Position
+			if not isMouseOverMenu(mPos) then
+				local targetPart = hoveredPart or raycastFromViewportPos(mPos)
+				if targetPart then
+					lastPickedPart = targetPart
+					local currentlyGlossy = shouldPartBeGlossy(targetPart)
+					if currentlyGlossy then
+						manualInclude[targetPart] = nil
+						manualExclude[targetPart] = true
+						uiRefs.pickerStatusLbl.Text = "OFF: " .. targetPart.Name
+					else
+						manualExclude[targetPart] = nil
+						manualInclude[targetPart] = true
+						uiRefs.pickerStatusLbl.Text = "ON: " .. targetPart.Name
+					end
+					if state.Enabled and state.GroundGloss then
+						evaluateAndApplyPart(targetPart)
+					end
+					syncUI()
+				end
+			end
+			return
+		end
+
+		if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then return end
+		if input.KeyCode == Enum.KeyCode.F8 then
+			state.UiVisible = not state.UiVisible
+			main.Visible = state.UiVisible
+		end
+	end))
+
+	trackConn(UserInputService.InputChanged:Connect(function(input)
+		if state.Closed or not state.FreeCam then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+				local delta = input.Delta
+				camRot = Vector2.new(
+					math.clamp(camRot.X - delta.Y * 0.004, -math.rad(89), math.rad(89)),
+					camRot.Y - delta.X * 0.004
+				)
+			end
+		end
+	end))
+
+	-- ================= RENDER LOOP =================
+	local lastSync = 0
+	local lastFireworkSpawn = 0
+	trackConn(RunService.RenderStepped:Connect(function(dt)
+		if state.Closed then return end
+
+		if state.Enabled and state.GroundGloss and state.SSRMode == "REALTIME" then
+			updateRealtimeReflections()
+		elseif realtimeFolder then
+			destroyRealtimeReflections()
+		end
+
+		if state.SnowEnabled or state.RainEnabled or state.AutumnEnabled then
+			ensureParticleHost()
+			local cam = workspace.CurrentCamera
+			local centerPos = cam and cam.CFrame.Position or Vector3.zero
+			if particleHost and particleHost.Parent then
+				particleHost.CFrame = CFrame.new(centerPos + Vector3.new(0, 34, 0))
+			end
+		end
+
+		if state.FireworkEnabled and state.FireworkFreq > 0 then
+			local interval = math.max(0.22, 2.5 - (state.FireworkFreq * 2.25))
+			if (os.clock() - lastFireworkSpawn) >= interval then
+				lastFireworkSpawn = os.clock()
+				spawnNewYearFirework()
+			end
+		end
+
+		if state.PickerMode and hoverBox then
+			local inset = GuiService:GetGuiInset()
+			local rawMouse = UserInputService:GetMouseLocation()
+			local viewportMouse = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
+
+			if isMouseOverMenu(viewportMouse) then
+				hoveredPart = nil
+				hoverBox.Adornee = nil
+			else
+				local hitPart = raycastFromViewportPos(viewportMouse)
+				hoveredPart = hitPart
+				hoverBox.Adornee = hitPart
+				if hitPart then
+					local isGloss = shouldPartBeGlossy(hitPart)
+					hoverBox.Color3 = isGloss and Color3.fromRGB(255, 85, 105) or Color3.fromRGB(0, 225, 255)
+					hoverBox.SurfaceColor3 = hoverBox.Color3
+				end
+			end
+		elseif hoverBox and hoverBox.Adornee ~= nil then
+			hoverBox.Adornee = nil
+		end
+
+		if state.FreeCam then
+			local cam = workspace.CurrentCamera
+			if cam then
+				cam.CameraType = Enum.CameraType.Scriptable
+				local rotCf = CFrame.fromEulerAnglesYXZ(camRot.X, camRot.Y, 0)
+				local move = Vector3.zero
+
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then move = move + rotCf.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then move = move - rotCf.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then move = move - rotCf.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then move = move + rotCf.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move = move + Vector3.new(0, 1, 0) end
+				if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move = move - Vector3.new(0, 1, 0) end
+
+				if move.Magnitude > 0 then
+					camPos = camPos + move.Unit * state.CamSpeed * dt
+				end
+				cam.CFrame = CFrame.new(camPos) * rotCf
+			end
+		end
+
+		if state.Enabled and state.LockLighting and (os.clock() - lastSync) >= 0.3 then
+			lastSync = os.clock()
+			applyLightingValues()
+		end
+	end))
+
+	if autoLoadedOnStart then
+		if state.Enabled then rebuildShader() end
+		updateParticleSettings()
+	end
+
+	syncUI()
+end)
